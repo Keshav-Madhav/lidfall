@@ -1,0 +1,9 @@
+Copyright (C) 2026 the Lidfall authors.
+
+Lidfall is licensed under the GNU General Public License, version 3. See LICENSE.
+
+Lidfall was inspired by Foldbook by Shivam Chopra (MIT, https://github.com/shivamchopra7/Macbook-Duo-App). It is a
+clean reimplementation: it contains no code or shader text from Foldbook. The lid sensor's HID identifiers (usage page
+0x20, usage 0x8A) were documented by Sam Henri Gold's LidAngleSensor; they are facts about the hardware, and no code
+was taken from it. Lidfall's Tidewall add-on code and updater follow Afterglow's, by the same author, under the same
+licence.

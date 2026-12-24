@@ -1,0 +1,79 @@
+# The live session (about 50 minutes, with you at the Mac)
+
+Everything that could be built and proven offline is done: `tools/test.sh` passes on the release and development
+builds. What's left needs the lid moved, Screen Recording granted, overlays on the real screen, or GitHub. Each step
+says what you do, what we measure and the gate it must pass. B is `build/Lidfall.app/Contents/MacOS/Lidfall`.
+Each step that needs your hands is asked for when we reach it; nothing waits on this file being read.
+
+## 0. Setup (3 min)
+
+1. Pause Foldbook for the session (its menu, or quit it), so two overlays never stack. We put it back at the end.
+2. `./build.sh install` (a development build into ~/Applications), then quit it from its panel so the probes run alone.
+3. `defaults write app.lidfall stats -bool YES` (every fold appends a line to ~/Library/Logs/Lidfall.log).
+
+## 1. Phase 0 probes (10 min)
+
+1. **Sensor while moving** (2 min). `$B --check lidlog 20`, and you close the lid part way and open it, slow then fast,
+   a few times. Gate: reports at 60 a second or more while moving ("pushes"). If it says "heartbeat", Lidfall polls
+   at 10 Hz at rest and 60 while moving, by itself, and remembers it.
+2. **Grant Screen Recording** (2 min). Open Lidfall, choose Ghost, press Allow… in the panel, and switch Lidfall on in
+   System Settings. It's keyed to the identifier `app.lidfall`, so it survives rebuilds and updates.
+3. **One-shot capture** (2 min). `$B --check stills 20`. Gates: p95 at most 80 ms; replayd's CPU for 20 pictures noted;
+   memory back after.
+4. **Stream start** (1 min). `$B --check stream 4`. Note the time to the first frame and that the half-size switch
+   arrives.
+5. **Foldbook baseline, same harness** (3 min). Resume Foldbook; `tools/measure.sh MacbookDuo 30 foldbook` while
+   you fold four times; pause Foldbook again.
+
+## 2. Phase 1 and 2 gates on the real screen (15 min)
+
+Open Lidfall. For each effect (Ghost, Hinge, Card, Roll, Fold, Drain, Dusk), live desktop first:
+
+1. `tools/measure.sh Lidfall 25 <effect>-live` while you fold three times: down slowly, hold 3 s, open; down fast to
+   about 30°, open; down, pause halfway, carry on.
+2. Read the last lines of ~/Library/Logs/Lidfall.log: first frame after the fold began, frames, GPU median and worst.
+
+Gates: first overlay frame at most 120 ms after the fold begins; GPU at most 1 ms a frame; Lidfall at most 4% of a
+core at 60 Hz; WindowServer at most +10 points at 60 Hz (live costs more: note how much); the overlay appears with no
+visible change (exact passthrough) and the screen is black just before it shuts; holding still clears it after 2 s.
+
+Then Ghost and Fold again with More ▸ Desktop ▸ Still frame (lighter): replayd should show one burst per fold.
+
+And: Esc and ⌃⌥⌘L stop a fold; a Space change, the lock and closing the lid fully let go; on battery it runs at 60 Hz
+(the log says the rate); Reduce Motion plays Dusk; Try It plays one fold.
+
+## 3. Memory after folds and leaks (5 min)
+
+1. Note Lidfall's memory in Activity Monitor armed, then fold ten times, wait 5 s: gate 15.5 MB or less.
+2. `leaks Lidfall` after 50 folds (Try It in a loop: `for i in $(seq 50); do osascript -e 'tell application id "app.lidfall" to activate'; …`, or just fold by hand while we talk). Gate: no leaks.
+
+## 4. The panel and standalone (7 min)
+
+1. Open from Finder and Spotlight: the panel drops at the top right; the dial follows the lid live; drag the handle;
+   light and dark appearance; Esc and a click outside close it, and its process is gone (`pgrep -fl -- --panel`).
+2. First run: with Lidfall's settings reset (`defaults delete app.lidfall`), Dusk plays before Screen Recording is
+   allowed.
+3. Menu bar icon on, then off; Open at login on (System Settings ▸ General ▸ Login Items shows it), then off.
+4. Power off with no icon and no Tidewall: closing the panel quits Lidfall.
+5. Whether "opened by you" is told apart from a background launch (Tidewall's start, the login item): it should show
+   the panel only when you open it.
+
+## 5. Tidewall (8 min)
+
+On the `lidfall-addon` branch in ~/Repositories/driftland-lidfall (worktree):
+
+1. Quit the running Tidewall. `tools/dev-build.sh`, then `tools/addon-test.sh` (the contract with the pretend add-on).
+2. `./tidewall --ui-only --themes "$PWD/themes" --page addons`: Lidfall is in the catalogue with its icon, preview and
+   disclosure; Get is offered (this Mac has a lid sensor).
+3. With Lidfall installed: its page, its menu section (on or off, Effect, Clear when still, Open Lidfall, Try It),
+   "Tidewall only" hides Lidfall's own icon and "Both icons" shows it.
+4. Start your own Tidewall again.
+
+## 6. GitHub and the release (5 min, only when you say so)
+
+1. Create the public repo `Keshav-Madhav/lidfall` and push main.
+2. `tools/release-local.sh 1.0.0`: tests, zip, signed update.json (the key is in ~/.config/lidfall), release.
+3. Put the website up (site/, the family's GitHub Pages setup) and fill the catalogue's `size` with the real zip size.
+4. A Tidewall release with the catalogue entry, when you're ready (not before Lidfall's own release exists).
+
+At the end: resume Foldbook, or leave it paused if Lidfall replaces it.
