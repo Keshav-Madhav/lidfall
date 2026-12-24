@@ -31,7 +31,10 @@ enum CaptureMode: String, CaseIterable, Identifiable {
 
 /// Lidfall's settings. The agent is the only process that writes them (the panel and Tidewall send `set` and read the
 /// state back), so this class holds plain values and calls back on a change: the agent never loads SwiftUI or Combine.
-final class Settings {
+/// A change made from outside (`defaults write app.lidfall effect Dusk`) reaches it too: it observes every key, which
+/// also has the preferences daemon send it others' writes at once (without an observer a running copy could go on
+/// reading its cached value: in the live session one such change never took).
+final class Settings: NSObject {
     static let shared = Settings()
 
     /// Where a test keeps its settings instead of yours: a test copy (`-addonID` other than lidfall) and the offline
@@ -53,7 +56,29 @@ final class Settings {
     /// Called with the key after every change, wherever it came from.
     var onChange: [(String) -> Void] = []
 
-    private init() { store.register(defaults: Settings.defaults) }
+    private override init() {
+        super.init()
+        store.register(defaults: Settings.defaults)
+    }
+
+    private var writing = false
+    private var watching = false
+
+    /// From now on a change made by another process calls `onChange` too (the agent; nobody else needs it).
+    func watchOthers() {
+        guard !watching else { return }
+        watching = true
+        for k in Settings.defaults.keys { store.addObserver(self, forKeyPath: k, options: [.new], context: nil) }
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        guard let k = keyPath, !(Thread.isMainThread && writing) else { return }   // (our own writes call back directly)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            Addon.log("[settings] \(k) changed elsewhere")
+            self.onChange.forEach { $0(k) }
+        }
+    }
 
     func bool(_ k: String) -> Bool { store.bool(forKey: k) }
     func number(_ k: String) -> Double { Settings.clamp(k, store.double(forKey: k)) }
@@ -73,7 +98,9 @@ final class Settings {
     var menuBarIcon: Bool { bool("menuBarIcon") }
 
     func set(_ key: String, _ value: Any) {
+        writing = true
         store.set(value, forKey: key)
+        writing = false
         onChange.forEach { $0(key) }
     }
 }

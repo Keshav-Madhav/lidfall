@@ -88,6 +88,13 @@ final class Renderer {
         return (t, made)
     }
 
+    /// Lets the texture cache drop what nothing holds any more. Until it does, every captured frame it ever wrapped stays
+    /// "in use", so ScreenCaptureKit can't hand that buffer out again and makes a new one: memory grew by a full-size
+    /// frame every few frames (762 MB in the live session). Called each time a picture is let go.
+    func flush() {
+        if let cache { CVMetalTextureCacheFlush(cache, 0) }
+    }
+
     /// A blur chain for pictures of this size: half size, eight levels, on the GPU only.
     func makeChain(width: Int, height: Int) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: max(1, width / 2), height: max(1, height / 2), mipmapped: true)

@@ -221,5 +221,12 @@ final class Addon: NSObject {
         guard isTestCopy || UserDefaults.standard.bool(forKey: "verbose") else { return }
         print(s)
         fflush(stdout)
+        // (a test copy started through LaunchServices has no stdout to read: -logTo <file>)
+        if isTestCopy, let path = UserDefaults.standard.string(forKey: "logTo"), let h = FileHandle(forWritingAtPath: path) ?? {
+            FileManager.default.createFile(atPath: path, contents: nil); return FileHandle(forWritingAtPath: path) }() {
+            h.seekToEndOfFile()
+            h.write(Data((s + "\n").utf8))
+            try? h.close()
+        }
     }
 }

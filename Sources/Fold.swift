@@ -6,7 +6,7 @@ struct Reading { let time: Double; let angle: Double }
 /// What a fold looks like at one moment, for the renderer.
 struct Visual: Equatable {
     var progress = 0.0      // 0 open … 1 shut, smoothed: what the effect draws
-    var target = 0.0        // where the lid is now, unsmoothed
+    var target = 0.0        // where the lid is drawn now (LidTrack's glide), before the light filter
     var defocus = 0.0       // 0…1: barely there for the first few degrees, strong by 15°
     var coverage = 1.0      // the overlay's opacity: 1 while folding, fading to 0 as the desktop comes back
     var angle = 0.0         // the smoothed lid angle, degrees
@@ -39,8 +39,8 @@ struct FoldRules {
 ///      └──power off────────────────────────────────────────────────────────────────────────┘
 ///
 /// The angle the lid last rested at is where the next fold starts from, so a small move stays a small change. Jitter
-/// under 2° is never motion. The tilt follows the lid through a critically damped filter, so whole-degree steps never
-/// show, and it settles to a stop: `Visual.moving` goes false and frames can pause.
+/// under 2° is never motion. The picture follows the lid as LidTrack draws it between readings, through a light
+/// critically damped filter, and settles to a stop: `Visual.moving` goes false and frames can pause.
 final class Fold {
     enum Phase: String { case off, armed, starting, showing, clearing }
     enum Event: Equatable { case begin, clear, end(failOpen: Bool) }
@@ -57,8 +57,12 @@ final class Fold {
     private var anchor = 0.0, lastMove = 0.0, lastReading = 0.0, began = 0.0
     private var tilt = 0.0, speed = 0.0, lastStep: Double?, travel = 0.0
     private var clearFrom: (time: Double, tilt: Double)?
-    /// Rate of the filter: settles in about 120 ms.
-    private let omega = 30.0
+    /// The lid between readings (LidTrack), what the picture follows.
+    private(set) var track = LidTrack()
+    /// Rate of the filter over the glide: it only rounds the corners where one glide meets the next (about 40 ms).
+    /// (Measured against a pretend 10 Hz sensor, --check motion: stiffer follows sooner but less steadily; 50 keeps the
+    /// speed within about 10% frame to frame, drawn about 140 ms behind the lid.)
+    private let omega = 50.0
 
     func arm(at t: Double) {
         guard phase == .off else { return }
@@ -74,6 +78,7 @@ final class Fold {
     /// A new reading.
     func read(_ r: Reading) {
         lastReading = r.time
+        if angle == nil { track = LidTrack(r.angle, at: r.time) } else { track.add(r) }
         angle = r.angle
         switch phase {
         case .off, .clearing: return
@@ -154,16 +159,19 @@ final class Fold {
         onEvent(.end(failOpen: failOpen))
     }
 
-    /// Where the lid is, as progress from this fold's start to shut.
-    var target: Double {
-        guard let a = angle, reference > rules.shut else { return 0 }
+    /// Where the lid is, as progress from this fold's start to shut: the latest reading (`target`) or the glide at a
+    /// moment (`target(at:)`).
+    var target: Double { progress(of: angle) }
+    func target(at t: Double) -> Double { progress(of: angle == nil ? nil : track.angle(at: t)) }
+    private func progress(of a: Double?) -> Double {
+        guard let a, reference > rules.shut else { return 0 }
         return min(1, max(0, (reference - a) / (reference - rules.shut)))
     }
 
     /// The fold at time t: steps the smoothing filter up to t.
     func visual(at t: Double) -> Visual {
         var v = Visual(rest: reference)
-        v.target = target
+        v.target = target(at: t)
         switch phase {
         case .showing:
             var dt = min(0.1, max(0, t - (lastStep ?? t)))
@@ -176,7 +184,7 @@ final class Fold {
                 dt -= h
             }
             travel += abs(tilt - before)
-            v.moving = abs(v.target - tilt) > rules.visible || abs(speed) * (1.0 / 120) > rules.visible
+            v.moving = !track.arrived(at: t) || abs(v.target - tilt) > rules.visible || abs(speed) * (1.0 / 120) > rules.visible
             if !v.moving { (tilt, speed) = (v.target, 0) }
             v.progress = tilt
         case .clearing:
@@ -196,31 +204,32 @@ final class Fold {
     }
 }
 
-/// Whether the sensor reports each change as it happens, or only its once-a-second heartbeat (then the agent polls).
-/// Judged from pushed reports only: a change that comes within half a second of the last report means it pushes; a
-/// jump of 3° or more exactly a heartbeat after the last one, three times over, means it only beats.
-struct Cadence {
-    enum Verdict: String { case unknown, pushes, heartbeat }
-    private(set) var verdict: Verdict
-    private var last: (time: Double, angle: Int)?
-    private var beats = 0
+/// The lid between readings. The sensor refreshes its reading 10 times a second, so its angle moves in steps: one
+/// degree on a slow move, up to 11 on a fast one. Each reading starts a glide from wherever the drawn angle is now to
+/// the reading, over one reading's interval: a lid moving at a steady speed is drawn moving at that steady speed, one
+/// interval behind, and a lid that stops is drawn coming to rest exactly where it stopped, never past it. (A spring on
+/// the raw steps, as before, either lags or moves in fits and starts at 10 Hz.)
+struct LidTrack {
+    private(set) var from = 0.0, to = 0.0, start = 0.0, span = LidSensor.fastest
+    private var last: Double?
 
-    init(_ v: Verdict = .unknown) { verdict = v }
+    init(_ a: Double = 0, at t: Double = 0) { (from, to, start, last) = (a, a, t, nil) }
 
-    /// A pushed report. Returns the verdict when it changes.
-    mutating func saw(_ t: Double, _ angle: Int) -> Verdict? {
-        defer { last = (t, angle) }
-        guard let l = last, angle != l.angle else { return nil }
-        let gap = t - l.time, jump = abs(angle - l.angle)
-        if gap < 0.5 {
-            beats = 0
-            if verdict != .pushes { verdict = .pushes; return .pushes }
-        } else if gap > 0.85 && gap < 1.25 && jump >= 3 && verdict != .pushes {
-            beats += 1
-            if beats >= 3 && verdict != .heartbeat { verdict = .heartbeat; return .heartbeat }
-        }
-        return nil
+    mutating func add(_ r: Reading) {
+        let now = angle(at: r.time)
+        if let l = last { span = min(0.3, max(1.0 / 120, r.time - l)) }     // (each glide lasts as long as the last interval)
+        last = r.time
+        (from, to, start) = (now, r.angle, r.time)
     }
+
+    func angle(at t: Double) -> Double {
+        let x = min(1, max(0, (t - start) / span))
+        return from + (to - from) * x
+    }
+
+    /// Where the glide is heading (the latest reading), and whether it's there.
+    var latest: Double { to }
+    func arrived(at t: Double) -> Bool { t - start >= span || abs(to - from) < 1e-9 }
 }
 
 extension Visual {

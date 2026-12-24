@@ -42,14 +42,25 @@ final class Picture {
     }
 }
 
+/// Where a fold's pictures come from: ScreenCaptureKit (Capture), or, for a test copy that draws off screen
+/// (`-testPictures synthetic`), a pretend stream that hands out frames from a pixel-buffer pool the way
+/// ScreenCaptureKit does, so the checks see the same memory behaviour without Screen Recording.
+protocol PictureSource: AnyObject {
+    var onFrame: (CMSampleBuffer) -> Void { get set }
+    var onStop: (Error?) -> Void { get set }
+    var running: Bool { get }
+    var excludesApp: Bool { get }
+    func stop()
+}
+
 /// Pictures of the built-in display. Two ways, as the Desktop setting says:
-/// - Live (the default): a ScreenCaptureKit stream, only while folding and for about a second after the lid rests. It
-///   asks only for the size the effect needs (full size while it must match the desktop exactly, half once it's soft),
-///   BGRA, no cursor, the least queue ScreenCaptureKit allows, at the overlay's frame rate, and leaves Lidfall's own
-///   overlay out. Frames come as IOSurfaces and go to Metal without a copy.
-/// - Still frame (lighter): one picture as the fold starts, taken before the overlay exists, so nothing has to be left
-///   out and no stream runs at all.
-final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
+/// - Still frame (lighter): one picture as the fold starts, at the display's own size, taken before the overlay exists,
+///   so nothing has to be left out and no stream runs at all.
+/// - Live (the default): the same still first (the overlay's first frame is the desktop exactly), then a
+///   ScreenCaptureKit stream at half size, only while folding and for a moment after the lid rests: BGRA, no cursor, the
+///   least queue ScreenCaptureKit allows, at most 60 frames a second, leaving Lidfall out. Its frames are drawn once the
+///   picture is soft enough that half size looks the same. Frames come as IOSurfaces and go to Metal without a copy.
+final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, PictureSource {
     /// Each new frame, on the main thread.
     var onFrame: (CMSampleBuffer) -> Void = { _ in }
     var onStop: (Error?) -> Void = { _ in }
@@ -105,13 +116,6 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    /// Full size or half: what the effect needs now. A change goes to the running stream.
-    func resize(_ scale: Double, fps: Int) {
-        guard running, scale != self.scale, let s = stream else { return }
-        self.scale = scale
-        s.updateConfiguration(configuration(scale: scale, fps: fps)) { _ in }
-    }
-
     func stop() {
         guard let s = stream else { return }
         stream = nil
@@ -154,5 +158,77 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         SCScreenshotManager.captureSampleBuffer(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: c) { sample, _ in
             DispatchQueue.main.async { done(sample) }
         }
+    }
+}
+
+/// A pretend stream for the checks: frames at `fps` from a CVPixelBufferPool of IOSurface-backed BGRA buffers at the
+/// asked size, as ScreenCaptureKit's are. A buffer still in use (wrapped in a Metal texture, held by a picture) can't
+/// be handed out again, so a leak of pictures or textures grows the pool exactly as it would grow ScreenCaptureKit's.
+final class PretendCapture: PictureSource {
+    var onFrame: (CMSampleBuffer) -> Void = { _ in }
+    var onStop: (Error?) -> Void = { _ in }
+    private(set) var running = false
+    let excludesApp = true
+    private let native: CGSize
+    private var pool: CVPixelBufferPool?
+    private var timer: DispatchSourceTimer?
+    private var scale = 1.0
+    private var format: CMVideoFormatDescription?
+    /// Buffers the pool has made (its size, in effect): what a leak would grow.
+    private(set) var made = Set<UnsafeMutableRawPointer>()
+
+    init(native: CGSize) { self.native = native }
+
+    func start(scale: Double, fps: Int) {
+        running = true
+        build(scale)
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + 0.03, repeating: 1.0 / Double(max(1, fps)), leeway: .milliseconds(2))
+        t.setEventHandler { [weak self] in self?.tick() }
+        t.resume()
+        timer = t
+    }
+
+    private func build(_ s: Double, buffers: Int = 3) {
+        scale = s
+        let attrs: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                                    kCVPixelBufferWidthKey as String: Int(native.width * s) & ~1, kCVPixelBufferHeightKey as String: Int(native.height * s) & ~1,
+                                    kCVPixelBufferIOSurfacePropertiesKey as String: [:], kCVPixelBufferMetalCompatibilityKey as String: true]
+        pool = nil
+        format = nil
+        CVPixelBufferPoolCreate(nil, [kCVPixelBufferPoolMinimumBufferCountKey as String: buffers] as CFDictionary, attrs as CFDictionary, &pool)
+    }
+
+    private func tick() {
+        guard running, let pool else { return }
+        var pb: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let pb else { return }
+        if let s = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() { made.insert(Unmanaged.passUnretained(s).toOpaque()) }
+        CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_P3_D65, .shouldPropagate)
+        if format == nil { CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pb, formatDescriptionOut: &format) }
+        guard let format else { return }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pb, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample)
+        if let sample { onFrame(sample) }
+    }
+
+    func stop() {
+        running = false
+        timer?.cancel()
+        timer = nil
+        pool = nil
+    }
+
+    /// One pretend still, from a pool of its own.
+    static func still(native: CGSize) -> CMSampleBuffer? {
+        let c = PretendCapture(native: native)
+        var out: CMSampleBuffer?
+        c.onFrame = { out = $0 }
+        c.running = true
+        c.build(1, buffers: 1)
+        c.tick()
+        c.stop()
+        return out
     }
 }

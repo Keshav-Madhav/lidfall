@@ -180,16 +180,70 @@ extension Check {
         let d2 = Visual.settled(2 / 86, reference: 90).defocus, d15 = Visual.settled(15 / 86, reference: 90).defocus
         say(d2 < 0.06 && d15 > 0.7, String(format: "soft by degrees: %.2f at 2°, %.2f at 15°", d2, d15))
 
-        // the sensor's way of reporting: pushes each change, or only beats
-        var c1 = Cadence(), v1: Cadence.Verdict?
-        for (i, a) in (100...110).enumerated() { if let v = c1.saw(Double(i) / 60, a) { v1 = v } }
-        say(v1 == .pushes, "reports 16 ms apart as the lid moves: it pushes changes, no polling")
-        var c2 = Cadence(), v2: Cadence.Verdict?
-        for (i, a) in [100, 92, 80, 71, 66].enumerated() { if let v = c2.saw(Double(i) * 1.0, a) { v2 = v } }
-        say(v2 == .heartbeat, "only the once-a-second report, with big jumps between: it polls instead")
-        var c3 = Cadence(), v3: Cadence.Verdict?
-        for (i, a) in (60...70).enumerated() { if let v = c3.saw(Double(i), a) { v3 = v } }
-        say(v3 == nil && c3.verdict == .unknown, "a lid moving 1° a second (a report a second): no verdict either way")
+        // the sensor as it really is: a fresh reading every 100 ms, in whole degrees (the 60-a-second reports of the
+        // live session were Lidfall's own polling, each fresh value repeated six times)
+        func tenHz(speed: Double, from a0: Double, to a1: Double, hold: Double = 1.5) -> (frames: [(t: Double, v: Visual)], stopAt: Double, lid: (Double) -> Double) {
+            let f = Fold()
+            f.onEvent = { e in if e == .begin { f.ready(at: f.track.start) } }
+            f.arm(at: 0)
+            var t = 0.0
+            f.read(Reading(time: 0, angle: a0))
+            let moveFor = abs(a1 - a0) / speed, stopAt = 2 + moveFor
+            func lid(_ t: Double) -> Double { t < 2 ? a0 : t < stopAt ? a0 + (a1 - a0) * (t - 2) / moveFor : a1 }
+            var frames: [(t: Double, v: Visual)] = [], nextReport = 0.1, nextFrame = 0.0, k = 0
+            while t < stopAt + hold {
+                t += 1.0 / 960
+                // (reports 100 ms apart, give or take 8 ms: they don't arrive like clockwork)
+                if t >= nextReport { f.read(Reading(time: t, angle: lid(t).rounded())); k += 1; nextReport += 0.1 + 0.008 * sin(Double(k) * 2.4) }
+                if let d = f.deadline, t >= d { f.tick(t) }
+                if t >= nextFrame { nextFrame += 1.0 / 120; if f.phase == .showing { frames.append((t, f.visual(at: t))) } }
+            }
+            return (frames, stopAt, lid)
+        }
+        // a steady close at 50° a second (5° per reading): the picture moves at a steady speed, not in fits
+        let steady = tenHz(speed: 50, from: 110, to: 30)
+        let mid = steady.frames.filter { $0.t > 2.9 && $0.t < steady.stopAt - 0.1 }.map(\.v.progress)
+        let steps = zip(mid.dropFirst(), mid).map { $0 - $1 }
+        let mean = steps.reduce(0, +) / Double(max(1, steps.count))
+        let sd = (steps.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(max(1, steps.count))).squareRoot()
+        say(steps.count > 40 && sd / max(mean, 1e-9) < 0.25, String(format: "a steady close read 10 times a second: the picture's speed varies %.0f%% frame to frame at 120 Hz (gate 25%%; following each 5° step as it came: %.0f%%)",
+                                                              sd / max(mean, 1e-9) * 100, Check.stepwiseVariation()))
+        // how far behind: the drawn angle against the real lid, while it moves
+        let lags = steady.frames.filter { $0.t > 3 && $0.t < steady.stopAt - 0.05 }.map { fr -> Double in
+            let drawn = fr.v.angle, real = steady.lid(fr.t)
+            return (drawn - real) / 50                                    // seconds, at 50° a second
+        }
+        let lag = lags.reduce(0, +) / Double(max(1, lags.count))
+        say(lag > 0 && lag < 0.2, String(format: "…it's drawn %.0f ms behind the real lid (one reading's interval, and the filter's rounding)", lag * 1000))
+        // it stops where the lid stopped, and never goes past it
+        let after = steady.frames.filter { $0.t > steady.stopAt }
+        let deepest = after.map(\.v.angle).min() ?? 0
+        say(deepest >= 30 - 0.3 && abs((after.last?.v.angle ?? 0) - 30) < 0.01, String(format: "when the lid stops at 30°, the picture stops there too (it never went past: lowest %.2f°)", deepest))
+        // a fast close (110° a second, 11° per reading): still no overshoot
+        let fast = tenHz(speed: 110, from: 115, to: 20)
+        let low = fast.frames.filter { $0.t > fast.stopAt }.map(\.v.angle).min() ?? 0
+        say(low >= 20 - 0.3, String(format: "a fast close (11° a reading) stops at 20° too, without overshooting (lowest %.2f°)", low))
+        // at rest the sensor is asked for no more than it needs
+        say(Agent.restInterval(rest: 117, start: 90) > 0.25 && Agent.restInterval(rest: 92, start: 90) == LidSensor.fastest && Agent.restInterval(rest: 160, start: 40) == 0.5,
+            String(format: "resting at 117° (start 90°) the sensor reports every %.0f ms; near or below the start angle, every 100 ms", Agent.restInterval(rest: 117, start: 90) * 1000))
+    }
+
+    /// How unsteady the picture's speed was when it followed each 10 Hz step through the old spring alone (for the
+    /// motion check's comparison): the coefficient of variation of frame-to-frame progress, in %.
+    static func stepwiseVariation() -> Double {
+        var tilt = 0.0, speed = 0.0, t = 0.0, frames: [Double] = [], next = 0.0, nextReport = 0.1, k = 0, target = 0.0
+        let omega = 30.0
+        while t < 2 {
+            if t >= nextReport { target = (t * 50).rounded() / 86; k += 1; nextReport += 0.1 + 0.008 * sin(Double(k) * 2.4) }   // the same reports
+            let h = 1.0 / 960
+            speed += (omega * omega * (target - tilt) - 2 * omega * speed) * h
+            tilt += speed * h
+            t += h
+            if t >= next { next += 1.0 / 120; if t > 0.5 { frames.append(tilt) } }
+        }
+        let d = zip(frames.dropFirst(), frames).map { $0 - $1 }
+        let m = d.reduce(0, +) / Double(d.count)
+        return (d.map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(d.count)).squareRoot() / m * 100
     }
 
     // MARK: sensor
@@ -210,6 +264,34 @@ extension Check {
         s.close()
         say(a != nil, "one read: the lid is at \(a.map { "\($0)°" } ?? "?")")
         say(!pushed.isEmpty, "a report pushed by the sensor itself within 2.5 s (\(pushed.first.map { "\(Int($0.angle))°" } ?? "none")): no polling needed at rest")
+        // its pace, asked of the driver: no lid needs to move, the sensor reports unchanged readings at the interval too
+        // (the real Lidfall, if it runs, asks again for its own pace when it sees reports come slower)
+        func count(_ interval: Double, for seconds: Double) -> Int {
+            let p = LidSensor()
+            var n = 0
+            p.onReading = { _ in n += 1 }
+            guard p.open() else { return -1 }
+            p.want(interval)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))       // (the old pace's last report may still come)
+            n = 0
+            RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+            p.close()
+            return n
+        }
+        let fast = count(LidSensor.fastest, for: 2), rest = count(0.25, for: 2)
+        say(fast >= 17 && fast <= 22, "asked for 100 ms, the sensor pushes \(fast) reports in 2 s by itself (no polling)")
+        say(rest >= 7 && rest <= 9, "asked for 250 ms, \(rest) in 2 s")
+        let p = LidSensor(passive: true)
+        var n = 0
+        p.onReading = { _ in n += 1 }
+        if p.open() {
+            RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+            n = 0
+            RunLoop.main.run(until: Date().addingTimeInterval(2.2))
+            p.close()
+            let agentRuns = !NSRunningApplication.runningApplications(withBundleIdentifier: "app.lidfall").isEmpty
+            say(n <= 3 || agentRuns, "closed, it sets the sensor back to its own once a second (\(n) reports in 2.2 s\(agentRuns ? "; Lidfall itself is running and sets its own pace" : ""))")
+        }
     }
 
     // MARK: manifest

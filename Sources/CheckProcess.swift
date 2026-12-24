@@ -56,13 +56,16 @@ extension Check {
         bare.terminate()
         note(String(format: "floor: this binary as an empty AppKit app, %.1f MB", floor))
         guard LidSensor.present() else { return print("SKIP  armed: this Mac has no lid sensor") }
-        let a = try Copy(["-addonID", id, "-enabled", "YES", "-coolAfter", "2"])
+        // (it sets the sensor's pace as the real agent does, so the cost measured is the real one)
+        let a = try Copy(["-addonID", id, "-enabled", "YES", "-coolAfter", "2", "-sensorWrites", "YES"])
         defer { a.quit() }
         say(a.wait(for: "[fold] armed", within: 6), "armed: the sensor opens and the machine waits")
         wait(6)
         guard let m = measure(a.pid, over: 30) else { throw Failure("can't read the test copy's usage") }
         say(m.mb - floor <= 1.5, String(format: "armed, lid resting: %.1f MB, %.1f MB over an empty AppKit app (gate 1.5 MB over; PLAN asked 8 MB in all; Foldbook's agent: 12 to 15 MB)", m.mb, m.mb - floor))
-        say(m.core <= 0.05, String(format: "armed, lid resting: %.4f%% of a core over 30 s (gate 0.05%%), %.1f wake-ups a second (the sensor's own report, once a second)", m.core, m.wakes))
+        let pace = Agent.restInterval(rest: Double(LidSensor(passive: true).readOnce() ?? 110), start: 90)
+        say(m.core <= 0.05 * max(1, 0.25 / pace), String(format: "armed, lid resting: %.4f%% of a core over 30 s (gate 0.05%% at 4 reports a second, scaled to the pace), %.1f wake-ups a second (the lid's angle asks for a report every %.0f ms)",
+                                                       m.core, m.wakes, pace * 1000))
         // a fold's work, then rest
         kill(a.pid, SIGUSR2)
         var peak = 0.0

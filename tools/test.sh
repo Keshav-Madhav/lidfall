@@ -6,8 +6,9 @@
 #   tools/test.sh --list      says what would run, and runs nothing
 # A FAIL line or a non-zero exit from any check fails the suite. SKIP lines don't: without a Metal device or a lid
 # sensor (a CI runner's virtual machine, an iMac) what needs one is skipped.
-# addon, resident and panel start test copies of the agent (`-addonID test…`): settings of their own, no icon, no
-# window on screen, and they never draw; resident reads the real lid sensor, passively.
+# addon, resident, folds and panel start test copies of the agent (`-addonID test…`): settings of their own, no icon,
+# no window on screen; resident and folds read the real lid sensor, passively. folds draws real folds into an overlay
+# far outside every display, from a pretend stream (no Screen Recording, nothing captured).
 # A release build can't run the second half of the update test (a signed test release fetched, staged and installed on
 # copies): it ignores the LIDFALL_UPDATE_* variables by design. There `update` checks signatures, and that it ignores them.
 # Not here (they need you at the Mac): real lid motion, Screen Recording, overlays on the real screen. LIVE-SESSION.md.
@@ -26,7 +27,7 @@ for arg in "$@"; do
   esac
 done
 
-checks=(manifest motion sensor effects passthrough addon shots update resident panel preview)
+checks=(manifest motion sensor effects passthrough addon shots update resident folds panel preview)
 
 if $list; then
   for f in $flavours; do echo "$f: ${checks[*]}"; done

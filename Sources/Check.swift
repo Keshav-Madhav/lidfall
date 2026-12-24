@@ -31,7 +31,7 @@ enum Check {
     static func note(_ s: String) { print("     ", s); fflush(stdout) }
 
     /// What draws needs a Metal device. Every Apple-silicon Mac has one; a CI runner's virtual machine may not.
-    private static let drawing: Set<String> = ["effects", "passthrough", "shots", "preview"]
+    private static let drawing: Set<String> = ["effects", "passthrough", "shots", "preview", "folds"]
 
     static func run(_ args: [String]) -> Int32 {
         if let d = Settings.scratch { UserDefaults.standard.removePersistentDomain(forName: d) }   // each check starts from the defaults
@@ -56,6 +56,7 @@ enum Check {
             case "preview": try preview(rest)
             case "lidlog", "stills", "stream": try live(name, Double(rest.first ?? "") ?? 0)
             case "tiles": try tiles(rest.first ?? "tiles")
+            case "folds": try folds(rest)
             default: print("motion | effects | passthrough | manifest | addon | shots | update | resident | panel | sensor | preview | lidlog | stills | stream"); return 2
             }
         } catch { print("FAIL  \(error)"); return 1 }

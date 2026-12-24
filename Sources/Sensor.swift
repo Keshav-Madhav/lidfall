@@ -2,29 +2,40 @@ import Foundation
 import IOKit
 import IOKit.hid
 
-/// The MacBook's lid angle sensor: HID usage page 0x20, usage 0x8A, on Apple's sensor coprocessor. (The identifiers were
-/// documented by Sam Henri Gold's LidAngleSensor.) Report 1 is an input report: whole degrees in 9 bits, 0 to 360.
+/// The MacBook's lid angle sensor: HID usage page 0x20, usage 0x8A, on Apple's sensor coprocessor (a MagAlpha magnetic
+/// angle sensor; the identifiers were documented by Sam Henri Gold's LidAngleSensor). Report 1 is an input report:
+/// whole degrees in 9 bits, 0 to 360.
 ///
-/// Read without polling: the sensor pushes report 1 by itself (once a second at rest), so the agent registers an
-/// input-report callback on the main run loop and needs no timer. If the sensor turns out to push only its heartbeat
-/// and not each change (`Cadence`, saved once learnt), it falls back to polling, 10 times a second at rest and 60 while
-/// the lid moves. The device is opened without exclusive access and nothing is ever written to it.
+/// What it does, as measured on a 14-inch MacBook Pro (M5 Pro), macOS 27: left alone it pushes one report a second and
+/// nothing on change. Its driver takes a `ReportInterval` (microseconds), and then pushes every report at that interval,
+/// down to its floor of 100 ms: it refreshes its reading 10 times a second, so a faster interval, or polling, only
+/// repeats the same value. The interval is the sensor's, not this process's: it outlives the process, so it's set back
+/// to the sensor's own (0) on close, and a reader that sees reports come slower than it asked (another reader reset it)
+/// asks again.
+///
+/// So nothing polls: the agent asks for 100 ms while the lid moves and for something slower at rest, depending on how
+/// far the lid rests above the start angle, and every report arrives by itself on the main run loop. Should the driver
+/// ever refuse the interval, it polls at the same pace instead. The panel reads passively and never sets anything.
 final class LidSensor {
     /// Each reading, on the main thread.
     var onReading: (Reading) -> Void = { _ in }
-    /// The verdict changed (the agent saves it).
-    var onCadence: (Cadence.Verdict) -> Void = { _ in }
-    private(set) var cadence: Cadence
     private(set) var isOpen = false
+    /// The sensor's floor: it refreshes its reading every 100 ms.
+    static let fastest = 0.1
 
+    private let passive: Bool
     private var manager: IOHIDManager?
     private var device: IOHIDDevice?
+    private var driver: io_service_t = 0
     private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+    /// The interval asked for (0: the sensor's own once a second), whether the driver took it, and the fallback poll.
+    private(set) var interval = 0.0
+    private var setOK = true
     private var poll: DispatchSourceTimer?
-    private var pollRate = 0.0
-    private var lastChange = 0.0, lastAngle = -1
+    private var lastReport = 0.0, slow = 0
 
-    init(cadence: Cadence.Verdict = .unknown) { self.cadence = Cadence(cadence) }
+    /// `passive`: listens only, never sets the interval (the panel, test copies).
+    init(passive: Bool = false) { self.passive = passive }
     deinit { close(); buffer.deallocate() }
 
     /// Whether this Mac has the sensor, without opening anything: an IORegistry match on its usage pair.
@@ -47,6 +58,20 @@ final class LidSensor {
         return v <= 360 ? v : nil
     }
 
+    /// The sensor's driver (AppleSPUHIDDriver), where the report interval is set.
+    private static func findDriver() -> io_service_t {
+        guard let m = IOServiceMatching("AppleSPUHIDDriver") as NSMutableDictionary? else { return 0 }
+        var it: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, m, &it) == KERN_SUCCESS else { return 0 }
+        defer { IOObjectRelease(it) }
+        while case let s = IOIteratorNext(it), s != 0 {
+            func n(_ k: String) -> Int? { IORegistryEntryCreateCFProperty(s, k as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Int }
+            if n("PrimaryUsagePage") == 0x20 && n("PrimaryUsage") == 0x8A { return s }
+            IOObjectRelease(s)
+        }
+        return 0
+    }
+
     @discardableResult
     func open() -> Bool {
         guard !isOpen else { return true }
@@ -59,20 +84,22 @@ final class LidSensor {
             return false
         }
         (manager, device, isOpen) = (m, d, true)
+        if !passive { driver = LidSensor.findDriver() }
         let me = Unmanaged.passUnretained(self).toOpaque()
         IOHIDDeviceRegisterInputReportCallback(d, buffer, 64, { ctx, result, _, _, _, report, length in
             guard result == kIOReturnSuccess, let ctx, let a = LidSensor.angle(report, length) else { return }
             Unmanaged<LidSensor>.fromOpaque(ctx).takeUnretainedValue().pushed(a)
         }, me)
         IOHIDDeviceScheduleWithRunLoop(d, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
-        if cadence.verdict == .heartbeat { setPolling(10) }
         return true
     }
 
     func close() {
         poll?.cancel()
         poll = nil
-        pollRate = 0
+        if interval > 0 { apply(0) }                     // (the sensor's own once a second again: the setting outlives us)
+        interval = 0
+        if driver != 0 { IOObjectRelease(driver); driver = 0 }
         if let d = device {
             IOHIDDeviceRegisterInputReportCallback(d, buffer, 64, nil, nil)
             IOHIDDeviceUnscheduleFromRunLoop(d, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
@@ -80,6 +107,41 @@ final class LidSensor {
         }
         if let m = manager { IOHIDManagerClose(m, IOOptionBits(kIOHIDOptionsTypeNone)) }
         (device, manager, isOpen) = (nil, nil, false)
+    }
+
+    /// Asks the sensor to report every `seconds` (at least its 100 ms floor; 0: its own once a second). Passive: nothing.
+    func want(_ seconds: Double) {
+        guard !passive, isOpen else { return }
+        let s = seconds <= 0 ? 0 : max(LidSensor.fastest, seconds)
+        guard s != interval else { return }
+        interval = s
+        apply(s)
+    }
+
+    private func apply(_ s: Double) {
+        if driver != 0 {
+            setOK = IORegistryEntrySetCFProperty(driver, "ReportInterval" as CFString, Int((s * 1_000_000).rounded()) as CFNumber) == KERN_SUCCESS
+        } else { setOK = false }
+        slow = 0
+        // the driver refused (or isn't there): poll at the same pace instead
+        poll?.cancel()
+        poll = nil
+        guard !setOK, s > 0, device != nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + s, repeating: s, leeway: .milliseconds(s < 0.2 ? 5 : 20))
+        t.setEventHandler { [weak self] in
+            guard let self, let a = self.readNow() else { return }
+            self.onReading(Reading(time: ProcessInfo.processInfo.systemUptime, angle: Double(a)))
+        }
+        t.resume()
+        poll = t
+    }
+
+    /// Opens, reads once and closes (a passive reader): for the checks.
+    func readOnce() -> Int? {
+        guard open() else { return nil }
+        defer { close() }
+        return readNow()
     }
 
     /// One read, now (a feature report, as the sensor answers it), or nil.
@@ -92,34 +154,12 @@ final class LidSensor {
 
     private func pushed(_ a: Int) {
         let t = ProcessInfo.processInfo.systemUptime
-        if let v = cadence.saw(t, a) {
-            onCadence(v)
-            setPolling(v == .heartbeat ? 10 : 0)
-        }
-        deliver(a, at: t)
-    }
-
-    private func deliver(_ a: Int, at t: Double) {
-        if a != lastAngle { lastChange = t; lastAngle = a }
+        // reports slower than asked, twice running: someone set the sensor back (another reader closed). Ask again.
+        if setOK, interval > 0, lastReport > 0, t - lastReport > interval * 1.8 + 0.05 {
+            slow += 1
+            if slow >= 2 { apply(interval) }
+        } else { slow = 0 }
+        lastReport = t
         onReading(Reading(time: t, angle: Double(a)))
-        // polling (only when the sensor beats without pushing changes): 60 a second while it moves, 10 at rest
-        if pollRate > 0 { setPolling(t - lastChange < 0.6 ? 60 : 10) }
-    }
-
-    /// Polls `rate` times a second (0: stops).
-    private func setPolling(_ rate: Double) {
-        guard rate != pollRate else { return }
-        pollRate = rate
-        poll?.cancel()
-        poll = nil
-        guard rate > 0, device != nil else { return }
-        let s = DispatchSource.makeTimerSource(queue: .main)
-        s.schedule(deadline: .now() + 1 / rate, repeating: 1 / rate, leeway: .milliseconds(rate > 30 ? 2 : 20))
-        s.setEventHandler { [weak self] in
-            guard let self, let a = self.readNow() else { return }
-            self.deliver(a, at: ProcessInfo.processInfo.systemUptime)
-        }
-        s.resume()
-        poll = s
     }
 }

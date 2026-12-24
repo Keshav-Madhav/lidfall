@@ -4,12 +4,15 @@ import ScreenCaptureKit
 /// The probes for the live session with the owner (LIVE-SESSION.md). Not in tools/test.sh: they need the lid moved or
 /// Screen Recording granted. None of them draws anything on the screen.
 ///
-/// - `lidlog <seconds>`: every report the sensor pushes, with its time, while you open and close the lid; then how many
-///   came a second while it moved, and whether it pushes each change (no polling) or only beats once a second.
+/// - `lidlog <seconds>`: every report the sensor pushes at the agent's moving pace (100 ms), with its time, while you
+///   open and close the lid; then how many came a second while it moved, and how often the reading itself changed.
+///   (Its first version counted only changed readings and called a sensor pushing at 60 a second a heartbeat: those 60
+///   were Lidfall's own polling. The sensor pushes once a second unless asked, and refreshes its reading 10 times a
+///   second at most.)
 /// - `stills <n>`: n one-shot pictures of the built-in display at native size, as the Still frame mode takes them;
 ///   latency p50 and p95 (gate: p95 at most 80 ms), replayd's CPU for them, and this process's memory after.
-/// - `stream <seconds>`: a live stream as a fold starts it (native size, BGRA, no cursor, queue depth 3): time to the
-///   first frame, frames received, a switch to half size and back, and stop.
+/// - `stream <seconds>`: a live stream as a fold starts it (half size, BGRA, no cursor, queue depth 3, 60 a second at
+///   most): time to the first frame, frames received, and stop.
 extension Check {
     static func live(_ name: String, _ arg: Double) throws {
         switch name {
@@ -30,16 +33,22 @@ extension Check {
             print(String(format: "%7.3f s  %3.0f°", r.time - t0, r.angle)); fflush(stdout)
         }
         guard s.open() else { return say(false, "the sensor opens") }
+        s.want(LidSensor.fastest)
         print("move the lid for \(Int(seconds)) s: close it some way and open it again, a few times, slow and fast")
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
         s.close()
-        var moving: [Double] = []
-        for i in 1..<max(1, log.count) where log[i].1 != log[i - 1].1 { moving.append(log[i].0 - log[i - 1].0) }
-        let rate = moving.isEmpty ? 0 : 1 / median(moving)
-        print(String(format: "%d reports, %d with a change; while moving, a report every %.1f ms (%.0f a second); verdict: %@", log.count, moving.count,
-                     median(moving) * 1000, rate, s.cadence.verdict.rawValue))
-        say(moving.count > 5, "the lid moved during the probe")
-        say(rate >= 60, "the sensor pushes changes at 60 a second or more while moving (PLAN's Phase 0 gate; else Lidfall polls)")
+        // moving: within half a second of a change. Reports while moving (every report counts, changed or not: the
+        // sensor reports at the asked pace and its reading refreshes every 100 ms), and how often the reading changed.
+        let changes = (1..<max(1, log.count)).filter { log[$0].1 != log[$0 - 1].1 }.map { log[$0].0 }
+        let moving = log.filter { r in changes.contains { abs($0 - r.0) <= 0.5 } }
+        var span = 0.0
+        if let f = moving.first?.0 { var lastT = f; for r in moving.dropFirst() { if r.0 - lastT < 0.6 { span += r.0 - lastT }; lastT = r.0 } }
+        let rate = span > 0 ? Double(moving.count - 1) / span : 0
+        let gaps = zip(changes.dropFirst(), changes).map { $0 - $1 }.filter { $0 < 0.35 }
+        print(String(format: "%d reports, %d of them a new reading; while the lid moved: %.1f reports a second (asked: 10), a new reading every %.0f ms",
+                     log.count, changes.count, rate, median(gaps) * 1000))
+        say(changes.count > 5, "the lid moved during the probe")
+        say(rate >= 9, String(format: "while moving the sensor pushed %.1f reports a second by itself, as asked (no polling)", rate))
     }
 
     private static func replaydCPU() -> Double {
@@ -94,15 +103,8 @@ extension Check {
             if let p = CMSampleBufferGetImageBuffer(s) { sizes.insert(CVPixelBufferGetWidth(p)) }
         }
         var started = false
-        c.start(excluding: nil, windows: [], scale: 1, fps: 60) { e in started = e == nil }
-        let end = Date().addingTimeInterval(seconds)
-        var halved = false
-        while Date() < end {
-            wait(0.05)
-            if !halved && Date() > end.addingTimeInterval(-seconds / 2) { c.resize(0.5, fps: 60); halved = true }
-        }
-        c.resize(1, fps: 60)
-        wait(0.5)
+        c.start(excluding: nil, windows: [], scale: 0.5, fps: 60) { e in started = e == nil }
+        wait(seconds)
         c.stop()
         say(started, "the stream starts")
         say(first != nil, String(format: "first frame %.0f ms after asking for the display (%.0f ms to name it)", ((first ?? named) - t0) * 1000, (named - t0) * 1000))

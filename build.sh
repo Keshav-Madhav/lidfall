@@ -33,6 +33,6 @@ if [ "${1:-}" = install ]; then
   mkdir -p ~/Applications
   rm -rf ~/Applications/Lidfall.app
   cp -R "$APP" ~/Applications/
-  open ~/Applications/Lidfall.app
+  open ~/Applications/Lidfall.app --args -showSettings YES      # (opened by a script: say so, or it starts out of sight)
   echo "Installed and started ~/Applications/Lidfall.app"
 fi

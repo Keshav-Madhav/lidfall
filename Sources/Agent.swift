@@ -15,7 +15,7 @@ final class Agent: NSObject, NSApplicationDelegate {
     private var sensor: LidSensor?
     private var renderer: Renderer?
     private var show: Show?
-    private var capture: Capture?
+    private var capture: PictureSource?
     private var display: (id: CGDirectDisplayID, sc: SCDisplay, at: Double)?
     private var deadline: Timer?, linger: Timer?, cool: Timer?, trying: Timer?, updateTimer: Timer?
     private var item: NSStatusItem?
@@ -25,16 +25,19 @@ final class Agent: NSObject, NSApplicationDelegate {
     private var letGo: [(NotificationCenter, NSObjectProtocol)] = []
     private var askedTidewall = false
     private var poke: [DispatchSourceSignal] = []
-    private var captureScale = 1.0
     /// The last live frame, for a fold that reuses a lingering stream (an unchanged desktop sends no new frame).
     private var lastPicture: Picture?
     private var triggerAt = 0.0
-    private var loginLaunch = false
     private(set) var lastFold = ""
 
     /// A test copy draws nothing: it reads the real sensor (passively) and runs the state machine, and only says what it
-    /// would show (--check addon, resident, panel). `-inert YES` makes any copy like that.
-    let inert = Addon.isTestCopy || UserDefaults.standard.bool(forKey: "inert")
+    /// would show (--check addon, resident, panel). `-inert YES` makes any copy like that. With `-testDraw YES` a test
+    /// copy draws for real, but into an overlay far outside every display that never becomes visible (--check folds):
+    /// its pictures come from a pretend stream (`-testPictures synthetic`, the default, needs no permission) or from
+    /// ScreenCaptureKit (`-testPictures screen`), and it never registers Esc or ⌃⌥⌘L unless `-testKeys YES`.
+    static let testDraw = Addon.isTestCopy && UserDefaults.standard.bool(forKey: "testDraw")
+    static let pretendPictures = testDraw && UserDefaults.standard.string(forKey: "testPictures") != "screen"
+    let inert = (Addon.isTestCopy && !Agent.testDraw) || UserDefaults.standard.bool(forKey: "inert")
     static var now: Double { CACurrentMediaTime() }
     private var log: (String) -> Void { Addon.log }
 
@@ -42,7 +45,38 @@ final class Agent: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ n: Notification) {
         let e = NSAppleEventManager.shared().currentAppleEvent
-        loginLaunch = e?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if e?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem { launch = .atLogin }
+    }
+
+    /// Who started this copy: you (Finder, the Dock, Spotlight, Launchpad), which makes it the active app as it starts
+    /// (the app you clicked in yields to it); or something starting it out of sight, which doesn't (Tidewall opens
+    /// add-ons without activating them, the login item says so in its open event, an update's relaunch says so in its
+    /// arguments). Only you get the settings window. A script asks for it outright: `open Lidfall.app --args
+    /// -showSettings YES` (build.sh install does). (1.0 looked at which app was in front 0.3 s after launch, which a
+    /// script-run `open` never satisfies: that's how the live session's first open showed nothing. The open event can't
+    /// tell either: it's identical both ways, and its sender is the app itself.)
+    enum Launch: String { case byYou = "by you", atLogin = "at login", afterUpdate = "after an update", outOfSight = "out of sight" }
+    private(set) var launch = Launch.outOfSight
+    private var launchDecided = false
+
+    private func decideLaunch(_ then: @escaping (Launch) -> Void) {
+        if CommandLine.arguments.contains("--updated-from") { launch = .afterUpdate }
+        if UserDefaults.standard.bool(forKey: "showSettings") { launch = .byYou }
+        if launch != .outOfSight || NSApp.isActive {
+            if launch == .outOfSight { launch = .byYou }
+            return then(launch)
+        }
+        // not active yet: an open by you activates it in a moment (2 s is generous even on a loaded Mac)
+        var token: NSObjectProtocol?
+        let decide: (Launch) -> Void = { [weak self] l in
+            guard let self, !self.launchDecided else { return }
+            self.launchDecided = true
+            if let token { NotificationCenter.default.removeObserver(token) }
+            self.launch = l
+            then(l)
+        }
+        token = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in decide(.byYou) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { decide(.outOfSight) }
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -56,8 +90,17 @@ final class Agent: NSObject, NSApplicationDelegate {
         let resume = UserDefaults.standard.string(forKey: "resumeTidewall")?.split(separator: ":")
         addon.start(following: resume.flatMap { r in r.first.flatMap { Int32($0) }.map { ($0, r.count > 1 ? String(r[1]) : nil) } })
         settings.onChange.append { [weak self] key in self?.changed(key) }
+        settings.watchOthers()
         fold.onEvent = { [weak self] e in self?.event(e) }
         hotkeys.onPress = { [weak self] in self?.fold.stop(at: Agent.now) }
+        // quit by a signal (the updater, `kill`): through terminate, so the sensor's pace is set back on the way out
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signal(sig, SIG_IGN)
+            let p = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            p.setEventHandler { NSApp.terminate(nil) }
+            p.resume()
+            poke.append(p)
+        }
         syncRules()
         syncPower()
         syncIcon()
@@ -72,16 +115,18 @@ final class Agent: NSObject, NSApplicationDelegate {
                 poke.append(p)
             }
         }
-        // first launch, or opened by you from Finder or Spotlight: the panel. (Tidewall and the login item open it in
-        // the background, and it stays out of sight.)
+        // opened by you (or the very first time): the settings window. Tidewall, the login item and an update's relaunch
+        // start it out of sight.
         let first = !settings.store.bool(forKey: "launchedBefore")
         settings.store.set(true, forKey: "launchedBefore")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, !Addon.isTestCopy else { return }
-            if first || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { self.openPanel(from: nil) }
-            else if !self.settings.enabled && self.loginLaunch { self.offMeansGone() }
-            Update.cameUp()
+        decideLaunch { [weak self] launch in
+            guard let self else { return }
+            self.log("[agent] started \(launch.rawValue)\(first ? ", the first time" : "")")
+            if launch == .byYou || (first && launch != .afterUpdate) {
+                if Addon.isTestCopy { self.log("[agent] would show its settings") } else { self.openPanel(from: nil) }
+            } else if !self.settings.enabled && launch != .byYou { self.offMeansGone() }
         }
+        if !Addon.isTestCopy { DispatchQueue.main.async { Update.cameUp() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { malloc_zone_pressure_relief(nil, 0) }   // (launch's freed pages back to the system)
     }
 
@@ -92,7 +137,7 @@ final class Agent: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ n: Notification) {
         if show != nil { fold.stop(at: Agent.now) }
-        capture?.stop()
+        stopStream()
         sensor?.close()
     }
 
@@ -120,13 +165,15 @@ final class Agent: NSObject, NSApplicationDelegate {
     private func syncPower() {
         if settings.enabled && LidSensor.present() {
             if sensor == nil {
-                let s = LidSensor(cadence: Cadence.Verdict(rawValue: settings.store.string(forKey: "sensorCadence") ?? "") ?? .unknown)
+                // (a test copy listens only, unless asked: it must never change the real Lidfall's pace)
+                let s = LidSensor(passive: Addon.isTestCopy && !UserDefaults.standard.bool(forKey: "sensorWrites"))
                 s.onReading = { [weak self] r in self?.reading(r) }
-                s.onCadence = { [weak self] v in self?.settings.store.set(v.rawValue, forKey: "sensorCadence"); self?.log("[sensor] \(v.rawValue)") }
                 sensor = s
+                settings.store.removeObject(forKey: "sensorCadence")          // (1.0's polling verdict: nothing polls now)
             }
             if sensor?.open() == true {
                 fold.arm(at: Agent.now)
+                sensor?.want(LidSensor.fastest)                                // (until it has rested a moment)
                 log("[fold] armed")
             }
         } else {
@@ -146,9 +193,28 @@ final class Agent: NSObject, NSApplicationDelegate {
 
     private func feed(_ r: Reading) {
         fold.read(r)
+        pace(r)
         if fold.phase == .armed, let rest = fold.rest, r.angle <= rest - 1, r.angle < settings.startAngle + 25 { warm() }
         show?.wake()
         schedule()
+    }
+
+    /// How often the sensor reports. As often as it can (100 ms) while the lid moves, a fold shows, Try It plays or the
+    /// settings window is open; at rest, often enough that the first report after the lid starts down arrives about as
+    /// it reaches the start angle, closed at a brisk 80° a second, and no more: 3 to 7 a second at a usual working angle
+    /// (1.0 polled 10 a second). A report that comes a little late costs nothing visible: the picture glides from where
+    /// it was (LidTrack).
+    private func pace(_ r: Reading) {
+        guard let s = sensor else { return }
+        if abs(r.angle - (paceAngle ?? r.angle)) >= 1 { lastChange = r.time }
+        paceAngle = r.angle
+        let busy = fold.phase != .armed || trying != nil || panel != nil || r.time - lastChange < 1.2
+        s.want(busy ? LidSensor.fastest : Agent.restInterval(rest: fold.rest ?? r.angle, start: settings.startAngle))
+    }
+    private var paceAngle: Double?, lastChange = 0.0
+
+    static func restInterval(rest: Double, start: Double) -> Double {
+        min(0.5, max(LidSensor.fastest, (rest - start - 3) / 80))
     }
 
     /// The lid has started down: get the renderer (and the display, for a picture) ready before a fold can begin.
@@ -169,7 +235,7 @@ final class Agent: NSObject, NSApplicationDelegate {
         let t = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
             guard let self, self.show == nil, self.fold.phase == .armed || self.fold.phase == .off else { return }
             (self.renderer, self.display) = (nil, nil)
-            if self.capture?.running != true { self.capture = nil }
+            self.stopStream()
             malloc_zone_pressure_relief(nil, 0)
             self.log("[fold] resting: Metal released")
         }
@@ -216,67 +282,88 @@ final class Agent: NSObject, NSApplicationDelegate {
         }
         var effect = settings.effect
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { effect = .dusk }
-        if effect.needsDesktop && !BuiltIn.permitted { effect = .dusk }          // no Screen Recording yet: Dusk needs none
+        if effect.needsDesktop && !BuiltIn.permitted && !Agent.pretendPictures { effect = .dusk }   // no Screen Recording yet: Dusk needs none
         guard let r = renderer ?? (try? Renderer()) else { return fold.stop(at: Agent.now) }
         renderer = r
         let native = BuiltIn.pixels(id), rate = Pace.rate(screen, matchDisplay: settings.matchDisplay)
         fold.rules.visible = 0.25 / Double(native.height)
-        hotkeys.register()
+        if !Addon.isTestCopy || UserDefaults.standard.bool(forKey: "testKeys") { hotkeys.register() }
         watchForLetGo()
         func open(_ e: Effect, _ cs: CGColorSpace?) -> Show? {
             guard let s = Show(effect: e, renderer: r, screen: screen, native: native, colorSpace: cs, rate: rate) else { return nil }
             s.visual = { [weak self] t in self?.fold.visual(at: t) ?? Visual() }
-            s.drew = { [weak self] v, u in self?.drew(v, u) }
             show = s
             return s
         }
         func dusk() {
             guard fold.phase == .starting else { return }
             show?.close()
-            capture?.stop()
-            capture = nil
+            stopStream()
             open(.dusk, nil)?.orderIn()
             fold.ready(at: Agent.now)
             show?.wake()
         }
+        if !(effect.needsDesktop && settings.capture == .live) { stopStream() }   // (a stream lingering from a live fold)
         if !effect.needsDesktop { return dusk() }
-        if settings.capture == .still {
-            withDisplay(id) { d in
-                guard let d else { return dusk() }
-                Capture.still(display: d, native: native) { sample in          // (a moment's capture: holding self is fine)
-                    guard self.fold.phase == .starting else { return }
-                    guard let sample, let pic = Picture(sample, renderer: r), let s = open(effect, pic.colorSpace) else { return dusk() }
-                    s.setPicture(pic)
-                    s.orderIn()
-                    self.fold.ready(at: Agent.now)
-                    s.wake()
-                }
-            }
+        // Both ways start with one still at the display's own size, taken before the overlay exists (nothing to leave
+        // out, and about 45 ms, sooner than a stream's first frame): the overlay's first frame is the desktop exactly.
+        // Live then adds a stream at half size, whose frames are drawn once the picture is soft enough that half looks
+        // the same; until then, and whenever it's sharp again, the still is drawn.
+        let live = settings.capture == .live
+        func up(_ sample: CMSampleBuffer?) {
+            guard fold.phase == .starting else { return }
+            guard let sample, let pic = Picture(sample, renderer: r), let s = open(effect, pic.colorSpace) else { return dusk() }
+            s.setStill(pic)
+            s.orderIn()
+            fold.ready(at: Agent.now)
+            s.wake()
+            if live { stream(id, native: native, fps: min(rate, 60)) }
+        }
+        if Agent.pretendPictures { return up(PretendCapture.still(native: native)) }
+        withDisplay(id) { d in
+            guard let d else { return dusk() }
+            Capture.still(display: d, native: native) { sample in up(sample) }      // (a moment's capture: holding self is fine)
+        }
+    }
+
+    /// The live stream for a fold whose overlay is up: half size, at most 60 frames a second (a video plays at its own
+    /// rate; the overlay still draws at the display's), leaving all of Lidfall out. A stream lingering from a fold a
+    /// moment ago is reused as it is.
+    private func stream(_ id: CGDirectDisplayID, native: CGSize, fps: Int) {
+        if let c = capture, c.running, c.excludesApp {
+            linger?.invalidate()
+            if let last = lastPicture { show?.setLive(last) }
             return
         }
-        // live: the window goes in first (invisible), so the stream can leave Lidfall out
-        guard let s = open(effect, CGColorSpace(name: CGColorSpace.displayP3)) else { return dusk() }
-        s.orderIn()
-        if let c = capture, c.running, c.excludesApp, let last = lastPicture {   // (a stream lingering from a fold a moment ago)
-            linger?.invalidate()
-            captureScale = 1
-            c.resize(1, fps: rate)
-            s.setPicture(last)
-            fold.ready(at: Agent.now)
+        stopStream()
+        if Agent.pretendPictures {
+            let c = PretendCapture(native: native)
+            c.onFrame = { [weak self] sample in self?.frame(sample) }
+            capture = c
+            c.start(scale: 0.5, fps: fps)
             return
         }
         Capture.display(id) { d, content in
-            guard self.fold.phase == .starting else { return }
-            guard let d, let content else { return dusk() }
+            guard self.show != nil, self.fold.phase == .showing else { return }
+            guard let d, let content else { return self.log("[capture] no display: the still stays") }
             let me = content.applications.first { $0.processID == getpid() }
             let mine = content.windows.filter { $0.owningApplication?.processID == getpid() }
             let c = Capture(display: d, native: native)
             c.onFrame = { sample in self.frame(sample) }          // (the agent lives as long as the process)
-            c.onStop = { _ in if self.fold.phase == .starting { dusk() } }
             self.capture = c
-            self.captureScale = 1
-            c.start(excluding: me, windows: mine, scale: 1, fps: rate) { error in if error != nil { dusk() } }
+            c.start(excluding: me, windows: mine, scale: 0.5, fps: fps) { error in if let error { self.log("[capture] the stream didn't start: \(error)") } }
         }
+    }
+
+    /// Stops the live stream and lets go of every frame of it. (A fold that fell back to Dusk once left the last
+    /// full-size frame held for good: 23 MB at rest in the live session.)
+    private func stopStream() {
+        linger?.invalidate()
+        linger = nil
+        capture?.stop()
+        capture = nil
+        lastPicture = nil
+        renderer?.flush()
     }
 
     private func withDisplay(_ id: CGDirectDisplayID, _ done: @escaping (SCDisplay?) -> Void) {
@@ -290,22 +377,7 @@ final class Agent: NSObject, NSApplicationDelegate {
     private func frame(_ sample: CMSampleBuffer) {
         guard let s = show, let r = renderer, let pic = Picture(sample, renderer: r) else { return }
         lastPicture = pic
-        s.setPicture(pic)
-        if fold.phase == .starting { fold.ready(at: Agent.now) }
-    }
-
-    /// After each frame: the live stream gets the size the effect needs. Full size while it must match the desktop
-    /// exactly; half once the picture is soft or small enough that half looks the same; full again as it clears.
-    private func drew(_ v: Visual, _ u: Uniforms) {
-        guard let c = capture, c.running, let s = show else { return }
-        let want: Double
-        if fold.phase == .clearing { want = 1 }
-        else if captureScale == 1 { want = u.blur >= 2.5 || v.progress >= 0.3 ? 0.5 : 1 }
-        else { want = u.blur < 1 && v.progress < 0.15 ? 1 : 0.5 }
-        if want != captureScale {
-            captureScale = want
-            c.resize(want, fps: s.rate)
-        }
+        s.setLive(pic)
     }
 
     private func end(failOpen: Bool) {
@@ -317,20 +389,16 @@ final class Agent: NSObject, NSApplicationDelegate {
             show = nil
         }
         log("[fold] ends\(failOpen ? " (let go)" : "")")
-        // the stream stops about a second after the lid rests (it rested as the clear began), or at once if let go
+        // the stream stops a moment after the lid rests (it rested as the clear began), or at once if let go
         linger?.invalidate()
-        if let c = capture, c.running {
-            if failOpen { c.stop(); capture = nil; lastPicture = nil }
-            else {
-                let t = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
-                    guard let self, self.show == nil else { return }
-                    self.capture?.stop()
-                    self.capture = nil
-                    self.lastPicture = nil
-                }
-                RunLoop.main.add(t, forMode: .common)
-                linger = t
+        if failOpen || capture?.running != true { stopStream() }
+        else {
+            let t = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
+                guard let self, self.show == nil else { return }
+                self.stopStream()
             }
+            RunLoop.main.add(t, forMode: .common)
+            linger = t
         }
         scheduleCool(4)
         updateIfAway()
@@ -362,6 +430,8 @@ final class Agent: NSObject, NSApplicationDelegate {
                           s.effect.rawValue, s.effect.needsDesktop ? settings.capture.rawValue.lowercased() : "no picture", s.rate, first, s.stats.frames,
                           s.stats.pictures, gpu.isEmpty ? 0 : gpu[gpu.count / 2], gpu.last ?? 0, Agent.now - s.began)
         log("[fold] " + lastFold)
+        if Addon.isTestCopy { log(String(format: "[fold] memory: peak %.0f MB footprint, %.0f MB of it graphics; %d drawables, %@ px wide", s.stats.peak, s.stats.peakGraphics, s.stats.drawables.count,
+                                         s.stats.widths.sorted().map(String.init).joined(separator: " and "))) }
         guard UserDefaults.standard.bool(forKey: "stats") else { return }
         let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Lidfall.log")
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
@@ -485,7 +555,15 @@ final class Agent: NSObject, NSApplicationDelegate {
     }
 
     private func openPanel(from anchor: CGRect?, icon: Bool = false) {
-        if let p = panel, p.isRunning { return log("[panel] already open") }
+        if let p = panel, p.isRunning {
+            // already open: to the front (from macOS 14 an app comes forward only when the active one yields to it, and
+            // Lidfall is active just now if you opened it)
+            log("[panel] already open: to the front")
+            if let app = NSRunningApplication(processIdentifier: p.processIdentifier) { NSApp.yieldActivation(to: app) }
+            DistributedNotificationCenter.default().postNotificationName(Addon.Name.panelAction, object: nil, userInfo: ["id": Addon.id, "action": "front"],
+                                                                         deliverImmediately: true)
+            return
+        }
         let where_ = anchor.map { String(format: "under %.0f,%.0f,%.0f,%.0f%@", $0.minX, $0.minY, $0.width, $0.height, icon ? " from its icon" : "") } ?? "at the top right"
         log("[panel] opens \(where_)")
         let p = Process()
@@ -508,6 +586,7 @@ final class Agent: NSObject, NSApplicationDelegate {
         do { try p.run() } catch { return log("[panel] couldn't start: \(error)") }
         panel = p
         addon.panelOpen = true
+        sensor?.want(LidSensor.fastest)                   // (the window shows the lid live)
     }
 
     /// Standalone with the power off and no icon, nothing needs Lidfall running: it quits once the panel closes.
