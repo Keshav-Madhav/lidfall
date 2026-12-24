@@ -1,114 +1,11 @@
 import AppKit
 import Metal
+import QuartzCore
+import SwiftUI
 
-/// The panel's preview: a MacBook in three-quarter view whose lid closes as its screen plays the chosen effect, on your
-/// own wallpaper (the desktop picture's file, read as an image: no permission needed) or Lidfall's made-up desktop.
-/// The frames for an effect are drawn once, off the main thread, by Lidfall's real renderer, and then only played: an
-/// open panel costs next to nothing, a closed one (its process gone) nothing at all.
-final class PreviewFrames: ObservableObject {
-    static let count = 24
-    static let size = CGSize(width: 600, height: 380)              // 300 × 190 points
-    static let top = 112.0, bottom = 16.0                           // the lid's travel in the preview
-    static func angle(_ i: Int) -> Double { top - (top - bottom) * Double(i) / Double(count - 1) }
-    static func index(_ angle: Double) -> Int { min(count - 1, max(0, Int(((top - angle) / (top - bottom) * Double(count - 1)).rounded()))) }
-
-    @Published private(set) var frames: [Effect: [CGImage]] = [:]
-    private var order: [Effect] = []
-    private var making: Set<Effect> = []
-    private var start: Double
-    private var generation = 0
-    private let queue = DispatchQueue(label: "app.lidfall.preview", qos: .userInitiated)
-    /// Built on the queue, the first time anything is wanted.
-    private var kit: Kit?
-
-    private final class Kit {
-        let renderer: Renderer, pixels: CVPixelBuffer, src: MTLTexture, keep: CVMetalTexture, chain: MTLTexture, target: MTLTexture
-        let desk: [UInt8], base: CGImage, cam: MacBook.Camera
-        init?() {
-            let w = 640, h = 416
-            guard let r = try? Renderer(), let pb = PreviewFrames.desktop(w, h), let (src, keep) = r.texture(pb), let chain = r.makeChain(width: w, height: h) else { return nil }
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: w, height: h, mipmapped: false)
-            d.usage = [.renderTarget, .shaderRead]
-            d.storageMode = .shared
-            guard let t = r.device.makeTexture(descriptor: d), let b = r.queue.makeCommandBuffer() else { return nil }
-            r.buildChain(from: src, into: chain, b)
-            b.commit()
-            b.waitUntilCompleted()
-            (renderer, pixels, self.src, self.keep, self.chain, target) = (r, pb, src, keep, chain, t)
-            desk = Check.pixels(pb)
-            cam = .panel(PreviewFrames.size)
-            base = MacBook.base(size: PreviewFrames.size, cam: cam)
-        }
-    }
-
-    init(start: Double) { self.start = start }
-
-    /// Makes sure an effect's frames exist (or are on their way). Keeps three effects at most.
-    func want(_ e: Effect) {
-        guard frames[e] == nil, !making.contains(e) else { return touch(e) }
-        making.insert(e)
-        let g = generation, start = start
-        queue.async { [weak self] in
-            guard let self else { return }
-            if self.kit == nil { self.kit = Kit() }
-            guard let kit = self.kit else { return }
-            let made = (0..<PreviewFrames.count).compactMap { i in autoreleasepool { PreviewFrames.frame(kit, e, angle: PreviewFrames.angle(i), start: start) } }
-            DispatchQueue.main.async {
-                self.making.remove(e)
-                guard g == self.generation, made.count == PreviewFrames.count else { return }
-                self.frames[e] = made
-                self.touch(e)
-                while self.order.count > 3, let old = self.order.first { self.order.removeFirst(); self.frames[old] = nil }
-            }
-        }
-    }
-
-    private func touch(_ e: Effect) { order.removeAll { $0 == e }; order.append(e) }
-
-    /// Draws an effect's frames now, on this thread (the off-screen shots). Keeps every effect made this way.
-    func makeNow(_ e: Effect) {
-        if kit == nil { kit = Kit() }
-        guard let kit, frames[e] == nil else { return }
-        frames[e] = (0..<PreviewFrames.count).compactMap { i in autoreleasepool { PreviewFrames.frame(kit, e, angle: PreviewFrames.angle(i), start: start) } }
-    }
-
-    /// The start angle moved: the dashed lid and where the effect begins change, so the frames are drawn again.
-    func setStart(_ s: Double, keep: [Effect]) {
-        guard s != start else { return }
-        start = s
-        generation += 1
-        let wanted = keep
-        (frames, order, making) = ([:], [], [])
-        wanted.forEach(want)
-    }
-
-    private static func frame(_ k: Kit, _ e: Effect, angle: Double, start: Double) -> CGImage? {
-        let w = k.target.width, h = k.target.height, size = CGSize(width: w, height: h)
-        let p = min(1, max(0, (start - angle) / (start - 4)))
-        var v = Visual.settled(p, reference: start)
-        v.travel = p
-        guard let b = k.renderer.queue.makeCommandBuffer() else { return nil }
-        k.renderer.encode(e, Uniforms.make(v, look: Look(), size: size, src: size, levels: k.chain.mipmapLevelCount), src: k.src, chain: k.chain, into: k.target, b)
-        b.commit()
-        b.waitUntilCompleted()
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        k.target.getBytes(&px, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-        if !e.needsDesktop {                                        // Dusk is drawn over the desktop
-            for i in stride(from: 0, to: px.count, by: 4) {
-                let a = Double(px[i + 3]) / 255
-                for c in 0..<3 { px[i + c] = UInt8(min(255, Double(px[i + c]) + Double(k.desk[i + c]) * (1 - a))) }
-                px[i + 3] = 255
-            }
-        }
-        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
-        guard let screen = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: MacBook.space, bitmapInfo: info)?.makeImage(),
-              let c = CGContext(data: nil, width: Int(PreviewFrames.size.width), height: Int(PreviewFrames.size.height), bitsPerComponent: 8, bytesPerRow: 0,
-                                space: MacBook.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        MacBook.draw(c, size: PreviewFrames.size, cam: k.cam, angle: angle, screen: screen, glow: 0.45 * (1 - p), startAngle: start, base: k.base)
-        return c.makeImage()
-    }
-
-    /// The built-in display's desktop picture, with a menu bar and a Dock over it; Lidfall's made-up desktop if there's none.
+/// The picture on the preview MacBook's screen: your own wallpaper (the desktop picture's file, read as an image: no
+/// permission needed) with a menu bar and a Dock over it; Lidfall's made-up desktop if there's none.
+enum Wallpaper {
     static func desktop(_ w: Int, _ h: Int) -> CVPixelBuffer? {
         let screen = NSScreen.screens.first { s in ((s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value).map { CGDisplayIsBuiltin($0) != 0 } ?? false } ?? NSScreen.main
         guard !UserDefaults.standard.bool(forKey: "offscreen"), !CommandLine.arguments.contains("--check"), let url = screen.flatMap({ NSWorkspace.shared.desktopImageURL(for: $0) }),
@@ -126,7 +23,6 @@ final class PreviewFrames: ObservableObject {
         let u = Double(h) / 982
         c.setFillColor(MacBook.col(0xdfe5ff, 0.2))
         c.fill(CGRect(x: 0, y: Double(h) - 24 * u, width: Double(w), height: 24 * u))
-
         // menu items left of the notch, status icons right of it (light marks, as on a real menu bar)
         c.setFillColor(MacBook.col(0xffffff, 0.7))
         for (i, wd) in [14.0, 26, 22, 30, 26].enumerated() { c.addPath(MacBook.rr(CGRect(x: (24 + Double(i) * 44) * u, y: Double(h) - 16 * u, width: wd * u, height: 7 * u), 3 * u)); c.fillPath() }
@@ -138,5 +34,240 @@ final class PreviewFrames: ObservableObject {
             c.setFillColor(MacBook.col(UInt32(t))); c.fillPath()
         }
         return pb
+    }
+}
+
+/// What the preview MacBook's lid does, moment to moment: it loops a fold on its own; a drag moves it, by any amount,
+/// and it holds there a moment when you let go before easing back into the loop; and while your real lid moves it
+/// follows your lid. Kept apart from drawing so the checks can drive it with a pretend clock.
+final class LidMotion {
+    enum Mode: Equatable { case loop, drag, hold, back, follow }
+    private(set) var mode = Mode.loop
+    static let top = 112.0, bottom = 14.0
+    /// The loop: open a moment, down over 2.2 s, a moment there, back up over 2.2 s.
+    static let cycle = 6.0
+    private var loopFrom = 0.0
+    private var dragFrom = 0.0, holdUntil = 0.0, backFrom = (angle: 0.0, time: 0.0)
+    private var dragAngle = 0.0
+    private var track = LidTrack()
+    private var lastLid: Double?, lidRest: Double?, lidMoved = -100.0
+    private(set) var real: Double?
+
+    static func loopAngle(_ t: Double) -> Double {
+        let x = t.truncatingRemainder(dividingBy: cycle) / cycle, span = top - bottom
+        func ease(_ v: Double) -> Double { v < 0.5 ? 4 * v * v * v : 1 - pow(-2 * v + 2, 3) / 2 }
+        if x < 0.13 { return top }
+        if x < 0.5 { return top - span * ease((x - 0.13) / 0.37) }
+        if x < 0.63 { return bottom }
+        return bottom + span * ease((x - 0.63) / 0.37)
+    }
+
+    func angle(at t: Double) -> Double {
+        switch mode {
+        case .loop: return LidMotion.loopAngle(t - loopFrom)
+        case .drag, .hold: return dragAngle
+        case .back:
+            let x = min(1, (t - backFrom.time) / 0.8), e = x * x * (3 - 2 * x)
+            return backFrom.angle + (LidMotion.top - backFrom.angle) * e
+        case .follow: return min(125, max(2, track.angle(at: t)))
+        }
+    }
+
+    /// Moves on: holds end, the way back ends, following stops once your lid has rested 2.5 s.
+    func step(_ t: Double) {
+        switch mode {
+        case .hold where t >= holdUntil: goBack(t)
+        case .back where t - backFrom.time >= 0.8: (mode, loopFrom) = (.loop, t)
+        case .follow where t - lidMoved > 2.5: goBack(t)
+        default: break
+        }
+    }
+
+    private func goBack(_ t: Double) { backFrom = (angle(at: t), t); mode = .back }
+
+    func dragBegan(_ t: Double) { dragFrom = angle(at: t); dragAngle = dragFrom; mode = .drag }
+    /// `dy`: points dragged down since the drag began; down closes the lid (about 200 points from open to shut).
+    func dragged(_ dy: Double) { dragAngle = min(LidMotion.top + 8, max(2, dragFrom - dy * (LidMotion.top - LidMotion.bottom) / 200)) }
+    func dragEnded(_ t: Double) { mode = .hold; holdUntil = t + 1.4 }
+
+    /// A reading of your real lid. Moving 2° from where it rested takes the preview over until it rests again.
+    func lid(_ r: Reading) {
+        real = r.angle
+        if lastLid == nil { track = LidTrack(r.angle, at: r.time) } else { track.add(r) }
+        lastLid = r.angle
+        if lidRest == nil { lidRest = r.angle }
+        if abs(r.angle - (lidRest ?? r.angle)) >= 2 {
+            lidRest = r.angle
+            lidMoved = r.time
+            if mode != .drag && mode != .follow { mode = .follow }
+        }
+    }
+
+    var following: Bool { mode == .follow }
+    var holding: Bool { mode == .drag || mode == .hold }
+}
+
+/// Draws the preview MacBook into a CAMetalLayer on display ticks, only while the window can be seen and something
+/// changed. The Scene is made off the main thread when the window opens; until it's ready the card is simply empty
+/// and then fades in (no spinner: the wait is a fraction of a second).
+final class PreviewDriver: ObservableObject {
+    let motion = LidMotion()
+    /// What the readout shows (whole degrees: it changes a few times a second, not 60).
+    @Published private(set) var shownAngle = Int(LidMotion.top)
+    @Published private(set) var ready = false
+    var effect = Effect.ghost { didSet { dirty = true } }
+    var start = 90.0 { didSet { dirty = true } }
+    var look = Look() { didSet { dirty = true } }
+    private(set) var scene: Scene?
+    private var renderer: Renderer?
+    private var dirty = true
+    private var lastDrawn: (Double, Effect, Double)?
+    weak var view: PreviewView?
+    private let queue = DispatchQueue(label: "app.lidfall.scene", qos: .userInitiated)
+    private var making = false
+
+    /// Makes the scene, off the main thread.
+    func make() {
+        guard scene == nil, !making else { return }
+        making = true
+        queue.async { [weak self] in
+            let size = CGSize(width: Scene.pointSize.width * 2, height: Scene.pointSize.height * 2)
+            let r = try? Renderer()
+            let s = r.flatMap { r in Wallpaper.desktop(640, 416).flatMap { try? Scene(renderer: r, size: size, desktop: $0) } }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.making = false
+                (self.renderer, self.scene) = (r, s)
+                self.ready = s != nil
+                self.dirty = true
+                self.view?.sceneReady()
+            }
+        }
+    }
+
+    /// One tick: draws if the lid or anything else changed.
+    func tick(_ layer: CAMetalLayer, now t: Double) {
+        motion.step(t)
+        let a = motion.angle(at: t)
+        if Int(a.rounded()) != shownAngle { shownAngle = Int(a.rounded()) }
+        guard let scene, let r = renderer else { return }
+        if !dirty, let l = lastDrawn, abs(l.0 - a) < 0.02, l.1 == effect, l.2 == start { return }
+        guard let d = layer.nextDrawable(), let b = r.queue.makeCommandBuffer() else { return }
+        scene.draw(angle: a, effect: effect, start: start, look: look, into: d.texture, b)
+        b.present(d)
+        b.commit()
+        lastDrawn = (a, effect, start)
+        dirty = false
+    }
+
+    func stop() { (scene, renderer) = (nil, nil) }
+}
+
+/// The view the preview draws into: a CAMetalLayer, with a display link that runs only while the window is on screen
+/// and not hidden behind others.
+final class PreviewView: NSView {
+    let driver: PreviewDriver
+    private let metal = CAMetalLayer()
+    private var link: CADisplayLink?
+    private var dragY: CGFloat?
+
+    init(driver: PreviewDriver) {
+        self.driver = driver
+        super.init(frame: NSRect(origin: .zero, size: Scene.pointSize))
+        metal.pixelFormat = Renderer.format
+        metal.isOpaque = false
+        metal.framebufferOnly = true
+        metal.maximumDrawableCount = 2
+        metal.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
+        metal.contentsScale = 2
+        metal.opacity = 0
+        layer = metal
+        wantsLayer = true
+        driver.view = self
+        if driver.ready { sceneReady() }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func sceneReady() {
+        guard let s = driver.scene else { return }
+        metal.device = MTLCreateSystemDefaultDevice()
+        metal.drawableSize = s.size
+        let fade = CABasicAnimation(keyPath: "opacity")
+        (fade.fromValue, fade.toValue, fade.duration) = (0, 1, 0.3)
+        metal.add(fade, forKey: "in")
+        metal.opacity = 1
+        startLink()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self)
+        guard let w = window else { link?.invalidate(); link = nil; return }
+        NotificationCenter.default.addObserver(self, selector: #selector(occlusion), name: NSWindow.didChangeOcclusionStateNotification, object: w)
+        startLink()
+    }
+
+    private func startLink() {
+        guard link == nil, window != nil, driver.ready else { return }
+        let l = displayLink(target: self, selector: #selector(tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        l.add(to: .main, forMode: .common)
+        link = l
+        occlusion()
+    }
+
+    @objc private func occlusion() {
+        link?.isPaused = !(window?.occlusionState.contains(.visible) ?? false) || (window?.isMiniaturized ?? true)
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        if metal.drawableSize.width < 1, let s = driver.scene { metal.drawableSize = s.size }
+        driver.tick(metal, now: CACurrentMediaTime())
+    }
+
+    // the lid follows a drag: down closes it, up opens it, by any amount
+    override func mouseDown(with e: NSEvent) {
+        dragY = convert(e.locationInWindow, from: nil).y
+        driver.motion.dragBegan(CACurrentMediaTime())
+        NSCursor.closedHand.push()
+    }
+    override func mouseDragged(with e: NSEvent) {
+        guard let y0 = dragY else { return }
+        driver.motion.dragged(Double(convert(e.locationInWindow, from: nil).y - y0))
+    }
+    override func mouseUp(with e: NSEvent) {
+        dragY = nil
+        driver.motion.dragEnded(CACurrentMediaTime())
+        NSCursor.pop()
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// The preview in SwiftUI. In the checks' shots (`still`), a picture of the scene at one angle instead of the live view.
+struct MacBookView: NSViewRepresentable {
+    let driver: PreviewDriver
+    var still: CGImage? = nil
+
+    func makeNSView(context: Context) -> NSView {
+        if let still {
+            let v = StillView(frame: NSRect(origin: .zero, size: Scene.pointSize))
+            v.image = still
+            return v
+        }
+        return PreviewView(driver: driver)
+    }
+    func updateNSView(_ v: NSView, context: Context) {}
+
+    /// (shots) draws its picture in draw(_:), which cacheDisplay captures.
+    final class StillView: NSView {
+        var image: CGImage?
+        override func draw(_ r: NSRect) {
+            guard let image, let c = NSGraphicsContext.current?.cgContext else { return }
+            c.interpolationQuality = .high
+            c.draw(image, in: bounds)
+        }
     }
 }

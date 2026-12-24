@@ -177,8 +177,8 @@ extension Check {
         say(r.count(.end(failOpen: true)) == 1, "the desktop's picture doesn't come within a second: it lets go")
 
         // softness by degrees: barely there at first, strong by 15°
-        let d2 = Visual.settled(2 / 86, reference: 90).defocus, d15 = Visual.settled(15 / 86, reference: 90).defocus
-        say(d2 < 0.06 && d15 > 0.7, String(format: "soft by degrees: %.2f at 2°, %.2f at 15°", d2, d15))
+        let d5 = Visual.settled(5 / 86, reference: 90).defocus, d30 = Visual.settled(30 / 86, reference: 90).defocus, d60 = Visual.settled(60 / 86, reference: 90).defocus
+        say(d5 < 0.04 && abs(d30 - 0.5) < 0.01 && d60 > 0.75, String(format: "soft by degrees: %.2f at 5°, %.2f at 30°, %.2f at 60°", d5, d30, d60))
 
         // the sensor as it really is: a fresh reading every 100 ms, in whole degrees (the 60-a-second reports of the
         // live session were Lidfall's own polling, each fresh value repeated six times)
@@ -589,9 +589,5 @@ extension Check {
             "started again: the settings Tidewall changed were saved")
         say(Addon.rect([10, 20, 30, 24] as [NSNumber]) == CGRect(x: 10, y: 20, width: 30, height: 24) && Addon.rect(["a"]) == nil && Addon.rect([1, 2, -3, 4] as [NSNumber]) == nil,
             "anchors are read, and nonsense is not")
-        let area = CGRect(x: 0, y: 0, width: 1512, height: 949), size = CGSize(width: 300, height: 420)
-        let under = PanelHost.frame(size: size, under: CGRect(x: 1200, y: 949, width: 30, height: 33), in: area)
-        let edge = PanelHost.frame(size: size, under: CGRect(x: 1490, y: 949, width: 22, height: 33), in: area)
-        say(under.midX == 1215 && under.maxY == 943 && edge.maxX == 1506, "the panel drops centred under its anchor, and stays on screen")
     }
 }

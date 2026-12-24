@@ -1,9 +1,12 @@
 import AppKit
+import Combine
 import SwiftUI
 
-/// The panel's view of Lidfall: what the agent last said (its state message), and the live lid angle, which the panel
+/// The window's view of Lidfall: what the agent last said (its state message), and the live lid angle, which the window
 /// reads itself. Every change goes to the agent as a `set`; the agent saves it and answers with its state.
 final class PanelModel: ObservableObject {
+    enum Page: String, CaseIterable { case effect = "Effect", settings = "Settings", about = "About" }
+    @Published var page = Page.effect
     @Published var enabled = true
     @Published var effect = Effect.ghost
     @Published var strength = 0.5
@@ -28,17 +31,41 @@ final class PanelModel: ObservableObject {
     @Published var update: [String: String] = [:]
     @Published var version = Addon.version
     @Published var connected = false
-    @Published var unfolded: Fold?
-    enum Fold { case still, more, about }
-    /// The effect under the pointer in the strip: the preview plays it while it's there.
+    /// The effect under the pointer in the row of tiles: the preview plays it while it's there.
     @Published var hover: Effect?
-    /// The preview's frames (the panel process makes them), and the lid angle it shows when it isn't playing (shots).
-    var frames = PreviewFrames(start: 90)
-    var previewAngle = 72.0
-    /// Shots: no messages, no sensor.
+    @Published var thumbnails: [Effect: NSImage] = [:]
+    /// The preview MacBook.
+    let preview = PreviewDriver()
+    /// Shots: no messages, no sensor; the preview is a picture at this angle.
     var pretend = false
+    var still: CGImage?
     var onClose: () -> Void = {}
-    var thumbnails: [Effect: NSImage] = [:]
+    private var bag = Set<AnyCancellable>()
+
+    init() {
+        $effect.combineLatest($hover).sink { [weak self] e, h in self?.preview.effect = h ?? e }.store(in: &bag)
+        $startAngle.sink { [weak self] s in self?.preview.start = s }.store(in: &bag)
+        $strength.combineLatest($softness, $shadow).sink { [weak self] a, b, c in self?.preview.look = Look(strength: a, softness: b, shadow: c) }.store(in: &bag)
+    }
+
+    /// The window opened: its tiles and its MacBook are made off the main thread.
+    func warm() {
+        preview.make()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let t = Thumbnails.make(width: 248, height: 162, progress: 0.42)
+            DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { self?.thumbnails = t } }
+        }
+    }
+
+    func stop() { preview.stop() }
+
+    func go(_ p: Page) { withAnimation(.easeInOut(duration: 0.18)) { page = p } }
+
+    /// A reading of the real lid.
+    func lid(_ r: Reading) {
+        if angle.map({ Int($0.rounded()) }) != Int(r.angle.rounded()) { angle = r.angle }
+        preview.motion.lid(r)
+    }
 
     func take(_ info: [String: Any]) {
         connected = true
@@ -48,7 +75,7 @@ final class PanelModel: ObservableObject {
             capture = (v["capture"] as? String).flatMap(CaptureMode.init) ?? capture
             smoothness = v["smoothness"] as? String ?? smoothness
             for (k, p) in [("strength", \PanelModel.strength), ("startAngle", \.startAngle), ("stillDelay", \.stillDelay), ("softness", \.softness), ("shadow", \.shadow)] as [(String, ReferenceWritableKeyPath<PanelModel, Double>)] {
-                if let n = v[k] as? Double { self[keyPath: p] = n }
+                if let n = v[k] as? Double, abs(self[keyPath: p] - n) > 1e-9 { self[keyPath: p] = n }
             }
             clearWhenStill = v["clearWhenStill"] as? Bool ?? clearWhenStill
             autoUpdate = v["autoUpdate"] as? Bool ?? autoUpdate
@@ -81,167 +108,642 @@ final class PanelModel: ObservableObject {
     func bind<T>(_ p: ReferenceWritableKeyPath<PanelModel, T>, _ key: String, wire: @escaping (T) -> Any = { $0 }) -> Binding<T> {
         Binding(get: { self[keyPath: p] }, set: { self[keyPath: p] = $0; self.set(key, wire($0)) })
     }
+
+    /// The effect the preview and the card show: the one under the pointer, or the chosen one.
+    var shown: Effect { hover ?? effect }
 }
 
-/// Blue hour: the family's panel grid (Afterglow's), in Lidfall's periwinkle.
-private let accent = Color(red: 0.427, green: 0.525, blue: 0.941)
+// MARK: the family's look (Tidewall's window, in Lidfall's blue hour)
 
-struct Panel: View {
-    static let width: CGFloat = 300
+enum Look2 {
+    static let accent = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.557, green: 0.635, blue: 1.0, alpha: 1) : NSColor(srgbRed: 0.373, green: 0.459, blue: 0.886, alpha: 1)
+    })
+    /// Filled buttons, switches and sliders: deep enough for white text in both modes.
+    static let accentFill = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.329, green: 0.392, blue: 0.851, alpha: 1) : NSColor(srgbRed: 0.290, green: 0.361, blue: 0.808, alpha: 1)
+    })
+    static let accentSoft = accent.opacity(0.14)
+    static let main = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.110, green: 0.110, blue: 0.118, alpha: 1) : NSColor(srgbRed: 0.961, green: 0.961, blue: 0.953, alpha: 1)
+    })
+    static let card = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.173, green: 0.173, blue: 0.180, alpha: 1) : .white
+    })
+    static let stage = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.125, green: 0.129, blue: 0.145, alpha: 1) : NSColor(srgbRed: 0.918, green: 0.925, blue: 0.945, alpha: 1)
+    })
+    static let line = Color.primary.opacity(0.09)
+}
+
+private struct CardBack: ViewModifier {
+    var radius: CGFloat = 12
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Look2.card))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.05), radius: 12, y: 4)
+    }
+}
+extension View { fileprivate func card(_ r: CGFloat = 12) -> some View { modifier(CardBack(radius: r)) } }
+
+// MARK: the window
+
+struct SettingsView: View {
     @ObservedObject var m: PanelModel
 
     var body: some View {
+        HStack(spacing: 0) {
+            Sidebar(m: m).frame(width: 220)
+            ZStack(alignment: .topLeading) {
+                Look2.main
+                Group {
+                    switch m.page {
+                    case .effect: EffectPage(m: m)
+                    case .settings: SettingsPage(m: m)
+                    case .about: AboutPage(m: m)
+                    }
+                }
+                .transition(.opacity)
+                .id(m.page)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: PanelHost.size.width, height: PanelHost.size.height)
+        .tint(Look2.accentFill)
+    }
+}
+
+private struct Sidebar: View {
+    @ObservedObject var m: PanelModel
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Lidfall").font(.system(size: 13, weight: .semibold))
+            Spacer().frame(height: 54)
+            HStack(spacing: 11) {
+                Image(nsImage: NSApp.applicationIconImage ?? NSImage()).resizable().interpolation(.high).frame(width: 42, height: 42)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Lidfall").font(.system(size: 17, weight: .semibold))
+                    Text("Lid-angle effects").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 18).padding(.bottom, 22)
+            VStack(spacing: 2) {
+                NavRow(m: m, page: .effect, icon: "macbook")
+                NavRow(m: m, page: .settings, icon: "slider.horizontal.3")
+                NavRow(m: m, page: .about, icon: "info.circle")
+            }
+            .padding(.horizontal, 10)
+            Spacer()
+            StatusCard(m: m).padding(10)
+        }
+    }
+}
+
+private struct NavRow: View {
+    @ObservedObject var m: PanelModel
+    let page: PanelModel.Page
+    let icon: String
+    @State private var hover = false
+    var body: some View {
+        Button { m.go(page) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 14, weight: .regular)).frame(width: 20).foregroundStyle(m.page == page ? Look2.accent : .secondary)
+                Text(page.rawValue).font(.system(size: 13.5))
                 Spacer()
-                Toggle("", isOn: m.bind(\.enabled, "enabled")).toggleStyle(.switch).controlSize(.small).labelsHidden()
-                    .accessibilityLabel("Lidfall")
-                    .help(Settings.field("enabled")?.help ?? "")
             }
-            .padding(.horizontal, 14).padding(.bottom, 4)
-            Group {
-                MacBookPreview(m: m, frames: m.frames).padding(.horizontal, 0)
-                note
-                strip
-                Divider().padding(.horizontal, 6).padding(.bottom, 4)
-                rows
+            .padding(.horizontal, 10).frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(m.page == page ? Color.primary.opacity(0.08) : hover ? Color.primary.opacity(0.04) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityAddTraits(m.page == page ? .isSelected : [])
+    }
+}
+
+/// The sidebar's foot, as Tidewall's "now showing" card: is Lidfall on, what it waits for, the lid live, and the switch.
+private struct StatusCard: View {
+    @ObservedObject var m: PanelModel
+    private var state: (dot: Color, title: String, detail: String) {
+        if !m.sensor { return (.secondary, "No lid sensor", "This Mac has no lid angle sensor.") }
+        if !m.enabled { return (Color.secondary.opacity(0.6), "Off", "Your desktop won’t move when you close the lid.") }
+        if m.shownNeedsPermission { return (.orange, "Playing Dusk for now", "Until Screen Recording is allowed.") }
+        return (.green, "On · \(m.effect.rawValue)", "Plays below \(Int(m.startAngle.rounded()))°")
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Circle().fill(state.dot).frame(width: 8, height: 8)
+                Text(state.title).font(.system(size: 12.5, weight: .semibold))
             }
-            .disabled(!m.enabled)
-            .opacity(m.enabled ? 1 : 0.45)
-            Divider().padding(.horizontal, 6).padding(.vertical, 6)
-            footer
+            Text(state.detail).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if m.sensor {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text("Lid at").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Text(m.angle.map { "\(Int($0.rounded()))°" } ?? "–").font(.system(size: 22, weight: .medium)).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if m.sensor {
+                Button { m.enabled.toggle(); m.set("enabled", m.enabled) } label: {
+                    Text(m.enabled ? "Turn Off" : "Turn On").font(.system(size: 13, weight: .medium)).frame(maxWidth: .infinity).frame(height: 28)
+                }
+                .buttonStyle(SoftButton())
+                .help(Settings.field("enabled")?.help ?? "")
+            }
         }
-        .padding(.top, 10).padding(.bottom, 12)
-        .frame(width: Panel.width)
-        .tint(accent)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
+}
 
-    // the one-time notes: Screen Recording, Tidewall carrying the controls
-    @ViewBuilder private var note: some View {
-        if !m.sensor {
-            Note(text: "This Mac has no lid sensor, so Lidfall has nothing to follow.")
-        } else if m.effect.needsDesktop && !m.permitted {
-            Note(text: "\(m.effect.rawValue) needs Screen Recording, to see your desktop as the lid closes. It never leaves this Mac. Until then, Dusk plays instead.",
-                 button: "Allow…") { allowScreenRecording() }
-        } else if m.governed && !m.governedNoteSeen {
-            Note(text: "Lidfall’s controls are in Tidewall’s menu now. Everything is here and in Tidewall’s settings too.")
-        } else if m.reduceMotion {
-            Note(text: "Reduce Motion is on, so Dusk plays whichever effect you choose.")
-        }
+private struct SoftButton: ButtonStyle {
+    @Environment(\.isEnabled) private var on
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Look2.card.opacity(configuration.isPressed ? 0.7 : 1)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.06), radius: 1, y: 0.5)
+            .opacity(on ? 1 : 0.5)
     }
+}
 
-    private var strip: some View {
+extension PanelModel {
+    /// The chosen effect needs Screen Recording, which isn't granted yet (Dusk plays meanwhile).
+    var shownNeedsPermission: Bool { effect.needsDesktop && !permitted }
+}
+
+// MARK: Effect
+
+private struct PageTitle: View {
+    let title: String, sub: String
+    var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
-                ForEach(Effect.allCases) { e in
-                    Button { m.effect = e; m.set("effect", e.rawValue); m.frames.want(e) } label: {
-                        VStack(spacing: 3) {
-                            Group {
-                                if let img = m.thumbnails[e] { Image(nsImage: img).resizable() } else { Rectangle().fill(Color.secondary.opacity(0.2)) }
-                            }
-                            .aspectRatio(120.0 / 78.0, contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(m.effect == e ? accent : Color.primary.opacity(0.1), lineWidth: m.effect == e ? 2 : 1))
-                            Text(e.rawValue).font(.system(size: 9.5, weight: m.effect == e ? .semibold : .regular))
-                                .foregroundStyle(m.effect == e ? .primary : .secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { inside in
-                        if inside { m.hover = e; m.frames.want(e) } else if m.hover == e { m.hover = nil }
-                    }
-                    .help(e.about)
-                    .accessibilityLabel(e.rawValue)
-                    .accessibilityAddTraits(m.effect == e ? .isSelected : [])
-                }
-            }
-            Text((m.hover ?? m.effect).about).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(title).font(.system(size: 26, weight: .bold))
+            Text(sub).font(.system(size: 13.5)).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 10)
     }
+}
 
-    private var rows: some View {
+private struct EffectPage: View {
+    @ObservedObject var m: PanelModel
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Row(label: "Clear when still", help: Settings.field("clearWhenStill")?.help, open: m.unfolded == .still, fold: { flip(.still) }) {
-                Toggle("", isOn: m.bind(\.clearWhenStill, "clearWhenStill")).toggleStyle(.switch).controlSize(.mini).labelsHidden()
-            }
-            if m.unfolded == .still {
-                Well {
-                    SliderRow(label: "After", value: m.bind(\.stillDelay, "stillDelay"), range: 1...5, step: 0.5, text: String(format: "%.1f s", m.stillDelay))
-                        .disabled(!m.clearWhenStill)
-                }
-            }
-            Row(label: "Starts below", help: Settings.field("startAngle")?.help) {
-                SliderControl(value: m.bind(\.startAngle, "startAngle"), range: 40...140, step: 1, text: "\(Int(m.startAngle.rounded()))°")
-            }
-            Row(label: "Softness", help: Settings.field("softness")?.help) {
-                SliderControl(value: m.bind(\.softness, "softness"), range: 0...1, step: 0.01, text: "\(Int((m.softness * 100).rounded()))%")
-            }
-            Row(label: "More", open: m.unfolded == .more, fold: { flip(.more) }) { EmptyView() }
-            if m.unfolded == .more { more }
-        }
-    }
-
-    private var more: some View {
-        Well {
-            SliderRow(label: "Strength", value: m.bind(\.strength, "strength"), range: 0...1, step: 0.01,
-                      text: abs(m.strength - 0.5) < 0.03 ? "Normal" : m.strength < 0.5 ? "Gentler" : "Stronger")
-            SliderRow(label: "Shadow", value: m.bind(\.shadow, "shadow"), range: 0...1, step: 0.01, text: "\(Int((m.shadow * 100).rounded()))%")
-            PickRow(label: "Desktop", help: Settings.field("capture")?.help, selection: m.bind(\.capture, "capture", wire: { $0.rawValue }),
-                    options: CaptureMode.allCases.map { ($0, $0.label) })
-                .disabled(!m.effect.needsDesktop)
-            PickRow(label: "Smoothness", help: Settings.field("smoothness")?.help, selection: m.bind(\.smoothness, "smoothness"),
-                    options: [("Display", "Match display"), ("60", "60 Hz")])
-            if m.tidewall == "none" {
-                ToggleRow(label: "Menu bar icon", help: "Lidfall needs no icon. With one, its panel is a click away.", value: m.bind(\.menuBarIcon, "menuBarIcon"))
-                if let on = m.login {
-                    ToggleRow(label: "Open at login", help: "With Tidewall, Tidewall starts Lidfall instead.",
-                              value: Binding(get: { on }, set: { m.login = $0; m.act($0 ? "loginOn" : "loginOff") }))
-                }
-            }
-            ToggleRow(label: "Check for updates automatically", help: Settings.field("autoUpdate")?.help, value: m.bind(\.autoUpdate, "autoUpdate"))
-            Button { flip(.about) } label: {
-                HStack { Text("About Lidfall"); Spacer(); Image(systemName: m.unfolded == .about ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary) }
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).frame(minHeight: 26)
-            if m.unfolded == .about { about }
-        }
-    }
-
-    private var about: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Version \(m.version). Free software under the GNU GPL, version 3.")
-            Text("Inspired by Foldbook, by Shivam Chopra. Lidfall is written from scratch and shares none of its code.")
-            Text("The lid sensor was documented by Sam Henri Gold’s LidAngleSensor.")
-        }
-        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
-    }
-
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            FootRow(label: "Try It", help: "Plays the effect once on the built-in display. Esc stops it.") { m.act("try") }.disabled(!m.enabled || !m.sensor)
-            if m.update["state"] == "ready" {
-                FootRow(label: "Restart to Update", help: m.update["text"]) { m.act("restartToUpdate") }
+            // a note, when there is one, takes the subtitle's place: nothing under it moves
+            if let note = Banner.note(m) {
+                Text("Effect").font(.system(size: 26, weight: .bold))
+                BannerCard(note: note).padding(.top, 8)
             } else {
-                FootRow(label: "Check for Updates…", help: m.update["text"]) { m.act("checkUpdate") }
+                PageTitle(title: "Effect", sub: "Start to close the lid and your desktop goes with it.")
             }
-            FootRow(label: "Quit Lidfall", key: "⌘Q") { m.act("quit"); m.onClose() }
-            Button { tidewallLink() } label: {
-                Text(m.tidewall != "none" || m.tidewallInstalled ? "All settings in Tidewall ↗" : "Works with Tidewall, live wallpaper for Mac ↗")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 16) {
+                Stage(m: m)
+                EffectCard(m: m)
             }
-            .buttonStyle(.plain).padding(.horizontal, 14).padding(.top, 8)
+            .padding(.top, 18)
+            Text("All effects").font(.system(size: 15, weight: .semibold)).padding(.top, 24)
+            Tiles(m: m).padding(.top, 10)
         }
+        .padding(.horizontal, 32).padding(.top, 54).padding(.bottom, 24)
+    }
+}
+
+/// One note at a time, the most useful first: no sensor, off, the permission, Tidewall now carrying the controls,
+/// Reduce Motion.
+private enum Banner {
+    struct Note { let icon, text: String; var button: String? = nil; var action: () -> Void = {} }
+    static func note(_ m: PanelModel) -> Note? {
+        if !m.sensor { return Note(icon: "exclamationmark.triangle", text: "This Mac has no lid angle sensor, so there’s nothing for Lidfall to follow. The preview still shows each effect.") }
+        if !m.enabled { return Note(icon: "power", text: "Lidfall is off. Nothing runs and nothing is captured.", button: "Turn On") { m.enabled = true; m.set("enabled", true) } }
+        if m.shownNeedsPermission {
+            return Note(icon: "rectangle.dashed.badge.record",
+                        text: "\(m.effect.rawValue) bends a picture of your desktop, so it needs Screen Recording. The picture never leaves this Mac. Until you allow it, Dusk plays.")
+        }
+        if m.governed && !m.governedNoteSeen {
+            return Note(icon: "menubar.rectangle", text: "Lidfall’s controls are in Tidewall’s menu now. You can still change everything here.",
+                        button: "Got It") { m.governedNoteSeen = true; m.set("governedNoteSeen", true) }
+        }
+        if m.reduceMotion && m.effect != .dusk { return Note(icon: "figure.walk.motion", text: "Reduce Motion is on, so Lidfall plays Dusk whichever effect you pick.") }
+        return nil
     }
 
-    private func flip(_ f: PanelModel.Fold) { withAnimation(.easeOut(duration: 0.16)) { m.unfolded = m.unfolded == f ? nil : f } }
-
-    private func allowScreenRecording() {
+    static func allowScreenRecording() {
         if !CGRequestScreenCaptureAccess() {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
         }
+    }
+}
+
+private struct BannerCard: View {
+    let note: Banner.Note
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: note.icon).font(.system(size: 15)).foregroundStyle(Look2.accent).frame(width: 22)
+            Text(note.text).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if let b = note.button { Button(b, action: note.action).buttonStyle(.borderedProminent).controlSize(.regular) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .frame(minHeight: 44)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Look2.accentSoft))
+    }
+}
+
+/// The preview: a MacBook whose lid closes as its screen plays the effect.
+private struct Stage: View {
+    @ObservedObject var m: PanelModel
+    @ObservedObject var driver: PreviewDriver
+    init(m: PanelModel) { self.m = m; driver = m.preview }
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            LinearGradient(colors: [Look2.card, Look2.stage], startPoint: .top, endPoint: .bottom)
+            MacBookView(driver: driver, still: m.still).frame(width: Scene.pointSize.width, height: Scene.pointSize.height)
+                .accessibilityLabel("Preview of \(m.shown.rawValue): a MacBook closing its lid. Drag it up or down to move the lid.")
+            // the dashed lid's label, at its top corner, as the camera puts it
+            let at = Scene.startLabel(start: m.startAngle)
+            Text("\(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look2.accent)
+                .position(x: at.x - 16, y: at.y - 2)
+            VStack(alignment: .leading) {
+                HStack(alignment: .top) {
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text("\(m.pretend ? Int(m.stillAngle) : driver.shownAngle)°").font(.system(size: 20, weight: .regular)).monospacedDigit()
+                        Text(driver.motion.following ? "your lid" : "preview").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                HStack {
+                    Spacer()
+                    Label(hint, systemImage: "hand.draw").font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(.thinMaterial))
+                    Spacer()
+                }
+            }
+            .padding(16)
+            .allowsHitTesting(false)
+        }
+        .frame(width: Scene.pointSize.width, height: Scene.pointSize.height)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
+    }
+    private var hint: String {
+        if m.pretend { return "Drag the lid up or down" }
+        if driver.motion.following { return "Following your lid" }
+        return driver.motion.holding ? "Let go and it plays on its own again" : "Drag the lid up or down"
+    }
+}
+
+extension PanelModel { var stillAngle: Double { UserDefaults.standard.double(forKey: "shotAngle") > 0 ? UserDefaults.standard.double(forKey: "shotAngle") : 104 } }
+
+private struct Chip: View {
+    let text: String
+    var tint = false
+    var body: some View {
+        Text(text).font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(tint ? Look2.accent : .primary)
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(Capsule().fill(.regularMaterial))
+    }
+}
+
+private struct EffectCard: View {
+    @ObservedObject var m: PanelModel
+    /// What the card says about the shown effect, in one short line (the banner explains; this never repeats it).
+    private var state: (dot: Color, text: String) {
+        let e = m.effect
+        if let h = m.hover, h != m.effect { return (Look2.accent, "The preview shows \(h.rawValue). Click its tile to use it.") }
+        if !m.sensor { return (Color.secondary.opacity(0.6), "Chosen, but there’s no lid sensor") }
+        if !m.enabled { return (Color.secondary.opacity(0.6), "Chosen, but Lidfall is off") }
+        if e.needsDesktop && !m.permitted { return (.orange, "Needs Screen Recording") }
+        if m.reduceMotion && e != .dusk { return (.orange, "Dusk plays instead (Reduce Motion)") }
+        return (.green, "In use")
+    }
+    private var waiting: Bool { m.effect.needsDesktop && !m.permitted && m.sensor && m.enabled }
+    private var caption: String? {
+        if !m.sensor { return "Effects play on a MacBook with a lid sensor, so there’s nothing to try here." }
+        if !m.enabled { return "Turn Lidfall on to try it." }
+        if waiting { return nil }
+        return "Plays once on your screen. Press Esc to stop it."
+    }
+    var body: some View {
+        let e = m.effect
+        VStack(alignment: .leading, spacing: 0) {
+            Text(e.rawValue).font(.system(size: 22, weight: .bold))
+            Text(e.about).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            HStack(spacing: 6) {
+                StateChip(dot: state.dot, text: state.text)
+            }
+            .padding(.top, 14)
+            if !waiting {
+                Label(e.needsDesktop ? "Uses Screen Recording" : "Needs no permission", systemImage: e.needsDesktop ? "rectangle.dashed.badge.record" : "checkmark.shield")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.top, 8)
+            }
+            if waiting {
+                Button { allow() } label: {
+                    Text("Allow Screen Recording…").font(.system(size: 13.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 30)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 20)
+                Button { m.act("try") } label: { Text("Try Dusk").foregroundStyle(.primary).frame(maxWidth: .infinity).frame(height: 24) }
+                    .buttonStyle(.bordered).tint(.secondary)
+                    .padding(.top, 8)
+            } else if m.enabled && m.sensor {
+                Button { m.act("try") } label: {
+                    Text("Try It").font(.system(size: 13.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 30)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 20)
+            }
+            if let caption { Text(caption).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, m.enabled && m.sensor ? 7 : 16) }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .card()
+    }
+    private func allow() {
+        if !CGRequestScreenCaptureAccess() {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+        }
+    }
+}
+
+private struct StateChip: View {
+    let dot: Color, text: String
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Circle().fill(dot).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+            Text(text).font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+    }
+}
+
+private struct Tiles: View {
+    /// Fixed, whatever note the page shows: (the page's width less its margins, less six gaps) / 7.
+    static let width = ((PanelHost.size.width - 220 - 64 - 60) / 7).rounded(.down)
+    @ObservedObject var m: PanelModel
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(Effect.allCases) { e in Tile(m: m, e: e).frame(width: Tiles.width) }
+        }
+    }
+}
+
+private struct Tile: View {
+    @ObservedObject var m: PanelModel
+    let e: Effect
+    var body: some View {
+        let on = m.effect == e, hover = m.hover == e
+        Button { m.effect = e; m.set("effect", e.rawValue) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06))
+                    if let img = m.thumbnails[e] { Image(nsImage: img).resizable().transition(.opacity) }
+                }
+                .aspectRatio(1.53, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(on ? Look2.accent : Color.primary.opacity(hover ? 0.16 : 0.08), lineWidth: on ? 2 : 1))
+                .brightness(hover && !on ? 0.06 : 0)
+                .shadow(color: .black.opacity(hover ? 0.22 : 0), radius: 8, y: 5)
+                .offset(y: hover ? -3 : 0)
+                .scaleEffect(hover ? 1.04 : 1)
+                HStack(spacing: 4) {
+                    Text(e.rawValue).font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? Color.primary : Color.primary.opacity(0.72))
+                    if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Look2.accent) }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(.easeOut(duration: 0.12)) {
+                if inside { m.hover = e } else if m.hover == e { m.hover = nil }
+            }
+        }
+        .help(e.about)
+        .accessibilityLabel(e.rawValue)
+        .accessibilityHint(e.about)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+// MARK: Settings
+
+private struct SettingsPage: View {
+    @ObservedObject var m: PanelModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageTitle(title: "Settings", sub: "When it plays, how it looks, and how Lidfall runs.")
+            HStack(alignment: .top, spacing: 20) {
+                VStack(alignment: .leading, spacing: 20) {
+                    GroupBox2(title: "When it plays") {
+                        SliderRow(label: "Plays below", help: "The lid angle where the effect begins. A small nudge does nothing: the lid has to drop 3° first.",
+                                  value: m.bind(\.startAngle, "startAngle"), range: 40...140, step: 1, text: "\(Int(m.startAngle.rounded()))°")
+                        RowX(label: "Clear when still", help: "Hold the lid still at any angle and your desktop comes back, so you can work at that angle.") {
+                            Toggle("", isOn: m.bind(\.clearWhenStill, "clearWhenStill")).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        }
+                        SliderRow(label: "Clear after", value: m.bind(\.stillDelay, "stillDelay"), range: 1...5, step: 0.5,
+                                  text: m.stillDelay == 1 ? "1 second" : m.stillDelay.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(m.stillDelay)) seconds" : String(format: "%.1f seconds", m.stillDelay),
+                                  dim: !m.clearWhenStill)
+                            .disabled(!m.clearWhenStill)
+                    }
+                    GroupBox2(title: "Look") {
+                        SliderRow(label: "Softness", help: "How much your desktop blurs as the lid comes down.",
+                                  value: m.bind(\.softness, "softness"), range: 0...1, step: 0.01, text: "\(Int((m.softness * 100).rounded()))%")
+                        SliderRow(label: "Strength", help: "How far the effect goes at each angle.", value: m.bind(\.strength, "strength"), range: 0...1, step: 0.01,
+                                  text: abs(m.strength - 0.5) < 0.03 ? "Normal" : m.strength < 0.5 ? "Gentler" : "Stronger")
+                        SliderRow(label: "Shadow", help: "How dark it gets toward the edges.",
+                                  value: m.bind(\.shadow, "shadow"), range: 0...1, step: 0.01, text: "\(Int((m.shadow * 100).rounded()))%")
+                    }
+                }
+                VStack(alignment: .leading, spacing: 20) {
+                    GroupBox2(title: "While the lid closes") {
+                        StackRow(label: "Desktop", help: !m.effect.needsDesktop ? "Dusk draws over your desktop, so it needs no picture of it."
+                                 : m.capture == .live ? "Windows and videos keep moving as the lid closes." : "One picture as the lid starts to close. Lighter on your Mac.") {
+                            Picker("", selection: m.bind(\.capture, "capture", wire: { $0.rawValue })) {
+                                Text("Live").tag(CaptureMode.live)
+                                Text("Still frame").tag(CaptureMode.still)
+                            }
+                            .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!m.effect.needsDesktop)
+                        }
+                        StackRow(label: "Smoothness", help: m.smoothness == "60" ? "60 frames a second, always." : "As smooth as your display on power, 60 Hz on battery.") {
+                            Picker("", selection: m.bind(\.smoothness, "smoothness")) {
+                                Text("Automatic").tag("Display")
+                                Text("60 Hz").tag("60")
+                            }
+                            .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        }
+                    }
+                    GroupBox2(title: "General") {
+                        if m.tidewall == "none" {
+                            RowX(label: "Menu bar icon", help: "Opens this window from the menu bar.") {
+                                Toggle("", isOn: m.bind(\.menuBarIcon, "menuBarIcon")).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                            }
+                            if let on = m.login {
+                                RowX(label: "Open at login", help: "Starts Lidfall quietly when you log in.") {
+                                    Toggle("", isOn: Binding(get: { on }, set: { m.login = $0; m.act($0 ? "loginOn" : "loginOff") }))
+                                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                                }
+                            }
+                        } else {
+                            RowX(label: "Started by Tidewall", help: "Tidewall starts Lidfall and shows its controls in its own menu.") { EmptyView() }
+                        }
+                        RowX(label: "Update automatically", help: "Looks for a new version now and then, and installs it while you’re away.") {
+                            Toggle("", isOn: m.bind(\.autoUpdate, "autoUpdate")).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 20)
+        }
+        .padding(.horizontal, 32).padding(.top, 54).padding(.bottom, 24)
+    }
+}
+
+private struct GroupBox2<C: View>: View {
+    let title: String
+    @ViewBuilder let content: C
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 14)
+            VStack(spacing: 0) {
+                _VariadicView.Tree(Separated()) { content }
+            }
+            .card()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Rows with a hairline between them, as System Settings and Tidewall draw them.
+private struct Separated: _VariadicView_MultiViewRoot {
+    func body(children: _VariadicView.Children) -> some View {
+        ForEach(children) { child in
+            child
+            if child.id != children.last?.id { Rectangle().fill(Look2.line).frame(height: 0.5).padding(.leading, 14) }
+        }
+    }
+}
+
+/// A row whose control sits beside its label, with the help under both, the row's full width.
+private struct StackRow<C: View>: View {
+    let label: String
+    var help: String? = nil
+    @ViewBuilder let control: C
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(label).font(.system(size: 13))
+                Spacer(minLength: 8)
+                control
+            }
+            if let help { Text(help).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 11)
+    }
+}
+
+private struct RowX<C: View>: View {
+    let label: String
+    var help: String? = nil
+    var dim = false
+    @ViewBuilder let control: C
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).font(.system(size: 13))
+                if let help { Text(help).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
+            .opacity(dim ? 0.5 : 1)
+            Spacer(minLength: 6)
+            control
+        }
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .frame(minHeight: 52)
+    }
+}
+
+/// A slider row: the label and the value on one line, the slider the row's full width under them, the help under
+/// that (beside a slider, help text wraps into a narrow column).
+private struct SliderRow: View {
+    let label: String
+    var help: String? = nil
+    let value: Binding<Double>
+    let range: ClosedRange<Double>
+    let step: Double
+    let text: String
+    var dim = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label).font(.system(size: 13))
+                Spacer()
+                Text(text).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+            }
+            // continuous as you drag; the value is rounded to its step on the way to the agent
+            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = ($0 / step).rounded() * step }), in: range)
+                .controlSize(.small)
+                .accessibilityLabel(label)
+                .accessibilityValue(text)
+            if let help { Text(help).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
+        .opacity(dim ? 0.5 : 1)
+        .padding(.horizontal, 14).padding(.vertical, 11)
+    }
+}
+
+// MARK: About
+
+private struct AboutPage: View {
+    @ObservedObject var m: PanelModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageTitle(title: "About", sub: "A small Mac app that reads your MacBook’s hinge.")
+            HStack(alignment: .top, spacing: 26) {
+                Image(nsImage: NSApp.applicationIconImage ?? NSImage()).resizable().interpolation(.high).frame(width: 120, height: 120)
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Lidfall").font(.system(size: 24, weight: .bold))
+                        Text("Version \(m.version)").font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
+                    Text("Start to close the lid and your desktop goes with it. Open it again and everything is where it was. At rest it costs next to nothing and captures nothing, only listening to the lid. While the lid closes, most effects bend a picture of your screen, which never leaves this Mac.")
+                        .font(.system(size: 13.5)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460, alignment: .leading)
+                    HStack(spacing: 10) {
+                        if m.update["state"] == "ready" {
+                            Button("Restart to Update") { m.act("restartToUpdate") }.buttonStyle(.borderedProminent)
+                        } else {
+                            Button("Check for Updates") { m.act("checkUpdate") }
+                        }
+                        if let t = m.update["text"], !t.isEmpty { Text(t).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Free software under the GNU GPL, version 3.")
+                        Text("Inspired by Shivam Chopra’s Foldbook.")
+                        Text("Reading the lid sensor was first shown by Sam Henri Gold’s LidAngleSensor.")
+                    }
+                    .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460, alignment: .leading)
+                    HStack(spacing: 10) {
+                        Button("Lidfall on GitHub") { NSWorkspace.shared.open(URL(string: "https://github.com/Keshav-Madhav/lidfall")!) }
+                        Button(m.tidewall != "none" || m.tidewallInstalled ? "Open in Tidewall" : "About Tidewall") { tidewallLink() }
+                    }
+                    .padding(.top, 4)
+                    Rectangle().fill(Look2.line).frame(height: 0.5).padding(.top, 6)
+                    HStack {
+                        Text("Quitting stops the effect until you open Lidfall again.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Quit Lidfall", role: .destructive) { m.act("quit"); m.onClose() }
+                    }
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+            .padding(.top, 22)
+        }
+        .padding(.horizontal, 32).padding(.top, 54).padding(.bottom, 24)
     }
 
     private func tidewallLink() {
@@ -254,181 +756,5 @@ struct Panel: View {
         } else {
             NSWorkspace.shared.open(URL(string: "https://tidewall.keshav-madhav.com")!)
         }
-        m.onClose()
-    }
-}
-
-/// The preview: a MacBook in three-quarter view whose lid closes as its screen plays the effect (the one under the
-/// pointer in the strip, or the chosen one), on your own wallpaper. It loops a fold; drag across it to move the lid. The
-/// dashed lid is where the effect starts.
-struct MacBookPreview: View {
-    @ObservedObject var m: PanelModel
-    @ObservedObject var frames: PreviewFrames
-    @State private var scrub: Double?
-
-    /// The loop: open, down to 16°, a moment there, and back up, in 5.2 s.
-    static func loopAngle(_ t: Double) -> Double {
-        let x = (t.truncatingRemainder(dividingBy: 5.2)) / 5.2, span = PreviewFrames.top - PreviewFrames.bottom
-        func ease(_ v: Double) -> Double { v < 0.5 ? 2 * v * v : 1 - pow(-2 * v + 2, 2) / 2 }
-        if x < 0.12 { return PreviewFrames.top }
-        if x < 0.5 { return PreviewFrames.top - span * ease((x - 0.12) / 0.38) }
-        if x < 0.62 { return PreviewFrames.bottom }
-        return PreviewFrames.top - span * (1 - ease((x - 0.62) / 0.38))
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: m.pretend || !m.enabled)) { tl in
-            let a = scrub ?? (m.pretend || !m.enabled ? m.previewAngle : MacBookPreview.loopAngle(tl.date.timeIntervalSinceReferenceDate))
-            let i = PreviewFrames.index(a)
-            ZStack(alignment: .topTrailing) {
-                if let set = frames.frames[m.hover ?? m.effect] ?? frames.frames[m.effect] {
-                    Image(decorative: set[i], scale: 2).resizable().frame(width: 300, height: 190)
-                } else {
-                    ProgressView().controlSize(.small).frame(width: 300, height: 190)
-                }
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(Int(PreviewFrames.angle(i).rounded()))°").font(.system(size: 26, weight: .light)).monospacedDigit()
-                    Text(m.sensor ? (m.angle.map { "Your lid \(Int($0.rounded()))°" } ?? "Lid") : "No lid sensor").font(.system(size: 11)).foregroundStyle(.secondary)
-                    Text("Plays below \(Int(m.startAngle.rounded()))°").font(.system(size: 11)).foregroundStyle(accent).padding(.top, 3)
-                }
-                .padding(.trailing, 14).padding(.top, 2)
-            }
-        }
-        .frame(width: 300, height: 190)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-            let x = min(1, max(0, g.location.x / 300))
-            scrub = PreviewFrames.top - (PreviewFrames.top - PreviewFrames.bottom) * x
-        }.onEnded { _ in scrub = nil })
-        .onAppear { frames.want(m.effect) }
-        .help("Drag across the MacBook to close its lid. The dashed lid is where the effect starts.")
-        .accessibilityElement()
-        .accessibilityLabel("Preview of \(m.effect.rawValue): a MacBook closing its lid. Plays below \(Int(m.startAngle)) degrees.")
-    }
-}
-
-// MARK: the rows (Afterglow's grid: 6 pt insets, 32 pt rows, 24 pt chevrons)
-
-private struct Row<C: View>: View {
-    let label: String
-    var help: String? = nil
-    var open: Bool? = nil
-    var fold: (() -> Void)? = nil
-    @ViewBuilder let control: C
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(label).frame(maxWidth: .infinity, alignment: .leading)
-            control
-            if let open, let fold {
-                Button(action: fold) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(open ? "Fold \(label)" : "Unfold \(label)")
-            } else { Spacer().frame(width: 24) }
-        }
-        .font(.system(size: 13))
-        .frame(minHeight: 32)
-        .padding(.leading, 8)
-        .padding(.horizontal, 6)
-        .contentShape(Rectangle())
-        .onTapGesture { fold?() }
-        .help(help ?? "")
-    }
-}
-
-private struct Well<C: View>: View {
-    @ViewBuilder let content: C
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) { content }
-            .font(.system(size: 13))
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-            .padding(.horizontal, 6).padding(.bottom, 4)
-    }
-}
-
-private struct SliderControl: View {
-    let value: Binding<Double>
-    let range: ClosedRange<Double>
-    let step: Double
-    let text: String
-    var body: some View {
-        HStack(spacing: 8) {
-            // (continuous, rounded to the step: a stepped slider draws a tick for every step)
-            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = ($0 / step).rounded() * step }), in: range)
-                .controlSize(.mini).frame(width: 104)
-            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().frame(width: 52, alignment: .trailing)
-        }
-    }
-}
-
-private struct SliderRow: View {
-    let label: String
-    let value: Binding<Double>
-    let range: ClosedRange<Double>
-    let step: Double
-    let text: String
-    var body: some View {
-        HStack { Text(label); Spacer(); SliderControl(value: value, range: range, step: step, text: text) }.frame(minHeight: 26)
-    }
-}
-
-private struct ToggleRow: View {
-    let label: String
-    var help: String? = nil
-    let value: Binding<Bool>
-    var body: some View {
-        HStack { Text(label).fixedSize(horizontal: false, vertical: true); Spacer(); Toggle("", isOn: value).toggleStyle(.switch).controlSize(.mini).labelsHidden() }
-            .frame(minHeight: 26).help(help ?? "")
-    }
-}
-
-private struct PickRow<T: Hashable>: View {
-    let label: String
-    var help: String? = nil
-    let selection: Binding<T>
-    let options: [(T, String)]
-    var body: some View {
-        HStack {
-            Text(label)
-            Spacer()
-            Picker("", selection: selection) { ForEach(options, id: \.0) { Text($0.1).tag($0.0) } }
-                .labelsHidden().controlSize(.small).fixedSize()
-        }
-        .frame(minHeight: 26).help(help ?? "")
-    }
-}
-
-private struct FootRow: View {
-    let label: String
-    var key: String? = nil
-    var help: String? = nil
-    let action: () -> Void
-    @State private var hover = false
-    var body: some View {
-        Button(action: action) {
-            HStack { Text(label); Spacer(); if let key { Text(key).foregroundStyle(.tertiary) } }
-                .font(.system(size: 13)).padding(.horizontal, 8).frame(minHeight: 26)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hover ? Color.primary.opacity(0.08) : .clear))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).padding(.horizontal, 6).onHover { hover = $0 }.help(help ?? "")
-    }
-}
-
-private struct Note: View {
-    let text: String
-    var button: String? = nil
-    var action: () -> Void = {}
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(text).fixedSize(horizontal: false, vertical: true)
-            if let button { Button(button, action: action).controlSize(.small).buttonStyle(.borderedProminent) }
-        }
-        .font(.system(size: 12))
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.2)))
-        .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 4)
     }
 }

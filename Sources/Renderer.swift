@@ -17,7 +17,7 @@ struct Look {
 
 extension Uniforms {
     /// The widest blur, in pixels of a 1964-pixel-tall display, at full defocus and full softness.
-    static let maxBlur = 48.0
+    static let maxBlur = 40.0
 
     /// What the shaders get for a moment of a fold. `exact` (copy the picture's texels) only when nothing has moved, no
     /// blur shows and the picture is the target's own size: the one case that must match the desktop bit for bit.

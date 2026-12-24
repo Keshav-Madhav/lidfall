@@ -32,6 +32,14 @@ enum MacBook {
             Camera(eye: V3(x: -2.71, y: 3.93, z: 4.95), target: V3(x: 0.03, y: 0.16, z: -0.05), scale: Double(size.width) * 2.95,
                    center: CGPoint(x: size.width * 0.46, y: size.height * 0.36))
         }
+        /// The settings window's view: lower than the panel's, nearer eye level with the screen, so the effect playing on
+        /// it reads at any angle, and the MacBook fills more of the picture. (`-cameraEye x,y,z` tries another eye.)
+        static func window(_ size: CGSize) -> Camera {
+            var eye = V3(x: -2.35, y: 2.55, z: 5.35)
+            if let s = UserDefaults.standard.string(forKey: "cameraEye")?.split(separator: ",").compactMap({ Double($0) }), s.count == 3 { eye = V3(x: s[0], y: s[1], z: s[2]) }
+            return Camera(eye: eye, target: V3(x: 0.02, y: 0.2, z: -0.06), scale: Double(size.width) * 3.25,
+                          center: CGPoint(x: size.width * 0.5, y: size.height * 0.44))
+        }
     }
 
     static func add(_ a: V3, _ b: V3) -> V3 { V3(x: a.x + b.x, y: a.y + b.y, z: a.z + b.z) }
@@ -140,12 +148,57 @@ enum MacBook {
         if let out = f.outputImage, let cg = ci.createCGImage(out.cropped(to: e), from: e) { c.draw(cg, in: e) }
     }
 
-    /// What never changes with the lid's angle: the shadow, the base and its deck. Make it once per size and pass it to
-    /// `draw`, so each frame costs one perspective warp (the lid's face).
-    static func base(size: CGSize, cam: Camera) -> CGImage {
+    /// What never changes with the lid's angle: the shadow, the base and its deck (and, for the window's GPU-drawn scene,
+    /// the hinge). Make it once per size and pass it to `draw`, so each frame costs one perspective warp (the lid's face).
+    static func base(size: CGSize, cam: Camera, hinge: Bool = false) -> CGImage {
         let c = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         drawBase(c, size: size, cam: cam)
+        if hinge { drawHinge(c, size: size, cam: cam) }
         return c.makeImage()!
+    }
+
+    /// The hinge: a dark cylinder along the back, between the base and the lid's lower edge.
+    static func drawHinge(_ c: CGContext, size: CGSize, cam: Camera) {
+        let X = V3(x: 1, y: 0, z: 0), w = width, axis = V3(x: -w / 2, y: baseT + 0.004, z: -depth / 2 + 0.006)
+        let h0 = cam.p(add(axis, mul(X, 0.05))), h1 = cam.p(add(axis, mul(X, w - 0.05)))
+        c.setStrokeColor(col(0x0b0d13)); c.setLineWidth(max(2, size.width * 0.016)); c.setLineCap(.round)
+        c.move(to: h0); c.addLine(to: h1); c.strokePath()
+        c.setStrokeColor(col(0x3a4253, 0.8)); c.setLineWidth(max(1, size.width * 0.003))
+        c.move(to: CGPoint(x: h0.x, y: h0.y + size.width * 0.004)); c.addLine(to: CGPoint(x: h1.x, y: h1.y + size.width * 0.004)); c.strokePath()
+    }
+
+    /// The lid's glass for the GPU scene: black glass to its rounded edge, a see-through screen (the effect is drawn
+    /// under it), the notch with its camera, and a faint reflection across it all.
+    static func glass(px: Int = 1600) -> CGImage {
+        image(px, Int(Double(px) * lidH)) { c, W, H in
+            c.addPath(rr(CGRect(x: 0, y: 0, width: W, height: H), W * 0.03)); c.setFillColor(glass); c.fillPath()
+            let side = W * 0.0115, top = H * 0.017, chin = H * 0.05
+            let s = CGRect(x: side, y: chin, width: W - 2 * side, height: H - top - chin)
+            c.saveGState(); c.setBlendMode(.clear); c.addPath(rr(s, W * 0.011)); c.fillPath(); c.restoreGState()
+            let nw = W * 0.1, nh = H * 0.028
+            c.addPath(rr(CGRect(x: W / 2 - nw / 2, y: s.maxY - nh, width: nw, height: nh + 6), nh * 0.45)); c.setFillColor(glass); c.fillPath()
+            c.setFillColor(col(0x10141e)); c.fillEllipse(in: CGRect(x: W / 2 - nh * 0.17, y: s.maxY - nh * 0.62, width: nh * 0.34, height: nh * 0.34))
+            c.saveGState(); c.addPath(rr(CGRect(x: 0, y: 0, width: W, height: H), W * 0.03)); c.clip()
+            lin(c, [(0, col(0xffffff, 0)), (0.58, col(0xffffff, 0)), (0.64, col(0xffffff, 0.06)), (0.8, col(0xffffff, 0))], CGPoint(x: 0, y: 0), CGPoint(x: W, y: H))
+            c.restoreGState()
+        }
+    }
+
+    /// A panel of the lid (its aluminium shell, its back, its edge): a rounded rectangle shaded from its bottom edge
+    /// (the hinge) to its top, in the lid's proportions.
+    static func roundedPanel(colors: [CGColor], px: Int = 800) -> CGImage {
+        image(px, Int(Double(px) * lidH)) { c, W, H in
+            c.addPath(rr(CGRect(x: 0, y: 0, width: W, height: H), W * corner)); c.clip()
+            lin(c, colors.enumerated().map { (CGFloat($0.offset) / CGFloat(max(1, colors.count - 1)), $0.element) }, CGPoint(x: 0, y: 0), CGPoint(x: 0, y: H))
+        }
+    }
+
+    /// A soft round spot of light (white, fading to nothing), for the screen's glow on the keys.
+    static func glowSpot(px: Int = 128) -> CGImage {
+        image(px, px) { c, W, H in
+            let g = CGGradient(colorsSpace: space, colors: [col(0xffffff, 1), col(0xffffff, 0)] as CFArray, locations: [0, 1])!
+            c.drawRadialGradient(g, startCenter: CGPoint(x: W / 2, y: H), startRadius: 0, endCenter: CGPoint(x: W / 2, y: H), endRadius: W * 0.62, options: [])
+        }
     }
 
     static func drawBase(_ c: CGContext, size: CGSize, cam: Camera) {

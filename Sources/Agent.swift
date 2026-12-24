@@ -106,6 +106,10 @@ final class Agent: NSObject, NSApplicationDelegate {
         syncIcon()
         startUpdates()
         warmShaderCache()
+        if Addon.isTestCopy {
+            DistributedNotificationCenter.default().addObserver(self, selector: #selector(testEvent(_:)), name: .init("app.lidfall.test"), object: nil,
+                                                                suspensionBehavior: .deliverImmediately)
+        }
         if Addon.isTestCopy {                       // (--check addon: SIGUSR1 stands in for opening it again, SIGUSR2 for a fold's work)
             for (sig, act) in [(SIGUSR1, { [weak self] in self?.reopen() }), (SIGUSR2, { [weak self] in self?.pretendFold() })] as [(Int32, () -> Void)] {
                 signal(sig, SIG_IGN)
@@ -264,7 +268,13 @@ final class Agent: NSObject, NSApplicationDelegate {
         switch e {
         case .begin: begin()
         case .clear: log("[fold] clears"); show?.wake()
-        case .end(let failOpen): end(failOpen: failOpen)
+        case .end(let failOpen):
+            end(failOpen: failOpen)
+            if failOpen, let t = trying {                  // (Esc during Try It stops Try It too, not just its fold)
+                t.invalidate()
+                trying = nil
+                log("[try] stopped")
+            }
         }
         schedule()
     }
@@ -281,13 +291,16 @@ final class Agent: NSObject, NSApplicationDelegate {
             return fold.stop(at: Agent.now)
         }
         var effect = settings.effect
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { effect = .dusk }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || (Addon.isTestCopy && UserDefaults.standard.bool(forKey: "testReduceMotion")) { effect = .dusk }
         if effect.needsDesktop && !BuiltIn.permitted && !Agent.pretendPictures { effect = .dusk }   // no Screen Recording yet: Dusk needs none
         guard let r = renderer ?? (try? Renderer()) else { return fold.stop(at: Agent.now) }
         renderer = r
         let native = BuiltIn.pixels(id), rate = Pace.rate(screen, matchDisplay: settings.matchDisplay)
         fold.rules.visible = 0.25 / Double(native.height)
-        if !Addon.isTestCopy || UserDefaults.standard.bool(forKey: "testKeys") { hotkeys.register() }
+        if !Addon.isTestCopy || UserDefaults.standard.bool(forKey: "testKeys") {
+            let ok = hotkeys.register()
+            if Addon.isTestCopy { log(ok ? "[keys] Esc and ⌃⌥⌘L registered" : "[keys] couldn't register Esc and ⌃⌥⌘L") }
+        }
         watchForLetGo()
         func open(_ e: Effect, _ cs: CGColorSpace?) -> Show? {
             guard let s = Show(effect: e, renderer: r, screen: screen, native: native, colorSpace: cs, rate: rate) else { return nil }
@@ -415,11 +428,33 @@ final class Agent: NSObject, NSApplicationDelegate {
         }
         letGo.append((nc, nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: stop)))
         letGo.append((dc, dc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main, using: stop)))
+        lockStop = stop
+    }
+    /// (--check verify) the lock observer, while a fold watches for one: a test can't lock the screen, and posting the
+    /// system's lock notice would reach every app, so it fires this, the observer registered for it.
+    private var lockStop: ((Notification) -> Void)?
+
+    /// --check verify: the system events that let go of a fold, delivered to this copy the way the system delivers
+    /// them (the Space change, sleep, the displays sleeping and a display change through the very centres the observers
+    /// sit on; the lock through its registered observer).
+    @objc private func testEvent(_ n: Notification) {
+        guard Addon.isTestCopy, n.userInfo?["id"] as? String == Addon.id, let e = n.userInfo?["event"] as? String else { return }
+        log("[test] \(e)")
+        let ws = NSWorkspace.shared.notificationCenter
+        switch e {
+        case "space": ws.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: NSWorkspace.shared)
+        case "sleep": ws.post(name: NSWorkspace.willSleepNotification, object: NSWorkspace.shared)
+        case "displaysleep": ws.post(name: NSWorkspace.screensDidSleepNotification, object: NSWorkspace.shared)
+        case "screens": NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        case "lock": if let f = lockStop { f(Notification(name: .init("com.apple.screenIsLocked"))) } else { log("[test] no lock observer: no fold is watching") }
+        default: break
+        }
     }
 
     private func stopWatching() {
         letGo.forEach { $0.0.removeObserver($0.1) }
         letGo = []
+        lockStop = nil
     }
 
     /// What the fold cost, for `-stats YES` (~/Library/Logs/Lidfall.log) and the panel.
@@ -604,7 +639,8 @@ final class Agent: NSObject, NSApplicationDelegate {
         let want = addon.mode == "both" || (!addon.governed && addon.mode != "tidewall" && settings.menuBarIcon)
         guard want != iconShown else { return }
         iconShown = want
-        if Addon.isTestCopy { return log("[icon] \(want ? "shown" : "hidden")") }
+        if Addon.isTestCopy && !UserDefaults.standard.bool(forKey: "testIcon") { return log("[icon] \(want ? "shown" : "hidden")") }
+        if Addon.isTestCopy { log("[icon] \(want ? "shown" : "hidden") (a real one)") }
         if want {
             let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             i.button?.image = Glyph.image

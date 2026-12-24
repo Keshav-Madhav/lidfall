@@ -2,52 +2,56 @@ import AppKit
 import SwiftUI
 
 extension Check {
-    /// Draws its controls as the panel's own key window does, without taking the keyboard from anyone.
+    /// Draws its controls as the window's own key window does, without taking the keyboard from anyone.
     private final class ShotWindow: NSWindow {
         override var isKeyWindow: Bool { true }
         override var isMainWindow: Bool { true }
     }
-    /// The panel's material as macOS draws it with Reduce Transparency: its window background, solid. (A visual effect
-    /// view drawn off screen comes out a flat mid grey.)
+    /// The window's sidebar as macOS draws its material over a plain desktop (a visual effect view drawn off screen
+    /// comes out a flat mid grey): a soft solid, light or dark, under the SwiftUI page.
     private final class Backing: NSView {
+        var dark = false
         override func draw(_ r: NSRect) {
-            NSColor.windowBackgroundColor.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14).fill()
+            (dark ? NSColor(srgbRed: 0.17, green: 0.17, blue: 0.19, alpha: 1) : NSColor(srgbRed: 0.905, green: 0.906, blue: 0.918, alpha: 1)).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
         }
     }
     private final class ShotApp: NSApplication {
         override var isActive: Bool { true }
     }
 
-    /// The panel, drawn off screen in each state (a window far outside every display, never ordered in), light and dark.
+    struct Shot { let name, note: String; var angle = 104.0; let set: (PanelModel) -> Void }
+    static let windowShots: [Shot] = [
+        Shot(name: "effect", note: "Effect page: Ghost, the preview lid at 70°, plays below 90°, no Tidewall", angle: 70) { _ in },
+        Shot(name: "folding", note: "Fold chosen, the preview mid-fold at 52°", angle: 52) { $0.effect = .fold },
+        Shot(name: "hover", note: "The pointer over Drain's tile: the preview plays Drain; the card stays on Card, the chosen one", angle: 64) { $0.effect = .card; $0.hover = .drain },
+        Shot(name: "permission", note: "Before Screen Recording is allowed: Dusk plays meanwhile", angle: 70) { $0.permitted = false },
+        Shot(name: "off", note: "Switched off", angle: 78) { $0.enabled = false },
+        Shot(name: "nosensor", note: "A Mac without a lid sensor", angle: 60) { $0.sensor = false; $0.angle = nil },
+        Shot(name: "tidewall", note: "Opened from Tidewall's menu the first time: the one-time note", angle: 84) { $0.tidewall = "tidewall"; $0.governed = true; $0.governedNoteSeen = false },
+        Shot(name: "dusk", note: "Dusk chosen, with Reduce Motion on", angle: 40) { $0.effect = .dusk; $0.reduceMotion = true },
+        Shot(name: "settings", note: "Settings page, alone (no Tidewall): menu bar icon and login rows") { $0.page = .settings; $0.login = true },
+        Shot(name: "settings-still", note: "Settings with Still frame, Clear when still off, 60 Hz") { $0.page = .settings; $0.login = false; $0.capture = .still; $0.clearWhenStill = false; $0.smoothness = "60" },
+        Shot(name: "about", note: "About, with an update waiting") { $0.page = .about; $0.update = ["state": "ready", "text": "Lidfall 1.1.0 is ready."] },
+    ]
+
+    /// The window, drawn off screen in each state (a window far outside every display, never ordered in), light and
+    /// dark, to PNGs and an index.html. `-shotsOnly name,name` draws just those.
     static func shots(_ dir: String) throws {
         let app = ShotApp.shared
         app.setActivationPolicy(.accessory)
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let thumbs = Thumbnails.make()
-        let frames = PreviewFrames(start: 90)
-        Effect.allCases.forEach(frames.makeNow)
-        struct Shot { let name, note: String; let set: (PanelModel) -> Void }
-        let shots = [
-            Shot(name: "default", note: "First look: Ghost, the lid at 112°, plays below 90°, no Tidewall") { _ in },
-            Shot(name: "permission", note: "Before Screen Recording is allowed: Dusk plays meanwhile") { $0.permitted = false },
-            Shot(name: "folding", note: "The preview mid-fold (54°), Fold chosen") { $0.effect = .fold },
-            Shot(name: "start", note: "The start angle at 120°; Card chosen") { $0.startAngle = 120; $0.effect = .card },
-            Shot(name: "still", note: "Clear when still unfolded") { $0.unfolded = .still; $0.effect = .roll },
-            Shot(name: "more", note: "More unfolded, alone (no Tidewall): menu bar icon and login rows") { $0.unfolded = .more; $0.login = true },
-            Shot(name: "about", note: "About, with the credits") { $0.unfolded = .about; $0.effect = .drain },
-            Shot(name: "tidewall", note: "Opened from Tidewall's menu the first time: the one-time note") { $0.tidewall = "tidewall"; $0.governed = true; $0.governedNoteSeen = false },
-            Shot(name: "update", note: "An update downloaded and waiting") { $0.update = ["state": "ready", "text": "Lidfall 1.1.0 is ready."]; $0.effect = .dusk },
-            Shot(name: "off", note: "Switched off") { $0.enabled = false },
-            Shot(name: "nosensor", note: "A Mac without a lid sensor") { $0.sensor = false; $0.angle = nil },
-        ]
-        var html = "<!doctype html><meta charset=utf-8><title>Lidfall panel</title><style>body{font:13px -apple-system;margin:24px;background:#d6d9e3}"
-            + "h1{font-size:18px}section{display:inline-block;vertical-align:top;margin:0 18px 26px 0}p{max-width:300px;margin:4px 0 8px;color:#333}"
-            + ".pair{display:flex;gap:14px}.light{background:linear-gradient(135deg,#a9b8de,#e2e6f2);padding:14px;border-radius:10px}"
-            + ".dark{background:linear-gradient(135deg,#141a33,#2a3266);padding:14px;border-radius:10px}img{width:300px;display:block}</style>"
-            + "<h1>Lidfall’s panel, drawn off screen</h1><p style='max-width:760px'>Drawn by <code>Lidfall --check shots</code> in a window outside every "
-            + "display, never ordered in. Off screen AppKit draws switches in their inactive look; the material is drawn as with Reduce Transparency.</p>"
-        for shot in shots {
+        let thumbs = Thumbnails.make(width: 248, height: 162, progress: 0.42)
+        let r = try Renderer()
+        guard let desk = Wallpaper.desktop(640, 416) else { throw Failure("no desktop") }
+        let scene = try Scene(renderer: r, size: CGSize(width: Scene.pointSize.width * 2, height: Scene.pointSize.height * 2), desktop: desk)
+        let only = UserDefaults.standard.string(forKey: "shotsOnly")?.split(separator: ",").map(String.init)
+        var html = "<!doctype html><meta charset=utf-8><title>Lidfall settings window</title><style>body{font:13px -apple-system;margin:24px;background:#d6d9e3}"
+            + "h1{font-size:18px}section{margin:0 0 30px}p{margin:4px 0 8px;color:#333}.pair{display:flex;gap:18px;flex-wrap:wrap}"
+            + "img{width:1040px;display:block;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.25)}</style>"
+            + "<h1>Lidfall’s settings window, drawn off screen</h1><p>Drawn by <code>Lidfall --check shots</code> in a window outside every display, never "
+            + "ordered in. Off screen AppKit draws switches in their inactive look, and the sidebar's material as a solid.</p>"
+        for shot in windowShots where only == nil || only!.contains(shot.name) {
             html += "<section><b>\(shot.name)</b><p>\(shot.note)</p><div class=pair>"
             for dark in [false, true] {
                 let m = PanelModel()
@@ -56,12 +60,13 @@ extension Check {
                 m.connected = true
                 m.login = nil
                 m.thumbnails = thumbs
-                m.frames = frames
                 shot.set(m)
-                if shot.name == "folding" { m.previewAngle = 54 } else if shot.name == "default" { m.previewAngle = 104 }
-                let host = NSHostingView(rootView: Panel(m: m).fixedSize().environment(\.controlActiveState, .key))
-                let size = host.fittingSize
+                UserDefaults.standard.set(shot.angle, forKey: "shotAngle")
+                m.still = scene.image(angle: shot.angle, effect: m.shown, start: m.startAngle, look: Look(strength: m.strength, softness: m.softness, shadow: m.shadow))
+                let size = PanelHost.size
+                let host = NSHostingView(rootView: SettingsView(m: m).environment(\.controlActiveState, .key))
                 let back = Backing(frame: NSRect(origin: .zero, size: size))
+                back.dark = dark
                 host.frame = back.bounds
                 back.addSubview(host)
                 let w = ShotWindow(contentRect: NSRect(x: -20000, y: -20000, width: size.width, height: size.height), styleMask: .borderless, backing: .buffered, defer: false)
@@ -70,24 +75,36 @@ extension Check {
                 w.backgroundColor = .clear
                 w.contentView = back
                 back.layoutSubtreeIfNeeded()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.35))
                 let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
                 rep.size = size
                 NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance { back.cacheDisplay(in: back.bounds, to: rep) }
+                // the window's own traffic lights, drawn as macOS draws them, so the picture reads as the window
+                if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = ctx
+                    for (i, c) in [NSColor(srgbRed: 1, green: 0.37, blue: 0.34, alpha: 1), NSColor(srgbRed: 1, green: 0.74, blue: 0.18, alpha: 1),
+                                   NSColor(srgbRed: 0.16, green: 0.78, blue: 0.25, alpha: 1)].enumerated() {
+                        c.setFill()
+                        NSBezierPath(ovalIn: NSRect(x: 20 + CGFloat(i) * 20, y: size.height - 30, width: 12, height: 12)).fill()
+                    }
+                    NSGraphicsContext.restoreGraphicsState()
+                }
                 w.close()
                 let file = "\(shot.name)-\(dark ? "dark" : "light").png"
                 try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
-                html += "<div class=\(dark ? "dark" : "light")><img src=\"\(file)\" alt=\"\(shot.note), \(dark ? "dark" : "light")\"></div>"
+                html += "<img src=\"\(file)\" alt=\"\(shot.note), \(dark ? "dark" : "light")\">"
                 // a picture with something in it: not blank, not one flat colour
                 var seen = Set<UInt32>()
                 if let data = rep.bitmapData {
                     for i in stride(from: 0, to: rep.bytesPerRow * rep.pixelsHigh, by: 4 * 97) { seen.insert(UInt32(data[i]) << 16 | UInt32(data[i + 1]) << 8 | UInt32(data[i + 2])) }
                 }
-                say(size.width == Panel.width && size.height > 300 && seen.count > 40, "\(file): \(Int(size.width))×\(Int(size.height)) pt, \(seen.count) colours sampled")
+                say(seen.count > 60, "\(file): \(Int(size.width))×\(Int(size.height)) pt, \(seen.count) colours sampled")
             }
             html += "</div></section>"
         }
+        UserDefaults.standard.removeObject(forKey: "shotAngle")
         try html.write(toFile: (dir as NSString).appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
     }
 

@@ -58,7 +58,10 @@ enum Desktop {
         let ridge = CGMutablePath()
         ridge.move(to: CGPoint(x: 0, y: h * 0.3))
         var x = 0.0
-        while x <= w { ridge.addLine(to: CGPoint(x: x, y: h * (0.26 + 0.05 * sin(x / w * 7.3) + 0.025 * sin(x / w * 23)))); x += w / 80 }
+        func ridgeY(_ x: Double) -> Double { h * (0.26 + 0.05 * sin(x / w * 7.3) + 0.025 * sin(x / w * 23)) }
+        while x < w { ridge.addLine(to: CGPoint(x: x, y: ridgeY(x))); x += w / 80 }
+        // (to the very edge: the steps add up to a hair under the width, which left a sliver of sky down the right side)
+        ridge.addLine(to: CGPoint(x: w, y: ridgeY(w)))
         ridge.addLine(to: CGPoint(x: w, y: 0)); ridge.addLine(to: CGPoint(x: 0, y: 0)); ridge.closeSubpath()
         c.addPath(ridge); c.fillPath()
         for i in 0..<60 {                                           // a few stars

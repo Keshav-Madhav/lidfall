@@ -7,7 +7,7 @@ struct Reading { let time: Double; let angle: Double }
 struct Visual: Equatable {
     var progress = 0.0      // 0 open … 1 shut, smoothed: what the effect draws
     var target = 0.0        // where the lid is drawn now (LidTrack's glide), before the light filter
-    var defocus = 0.0       // 0…1: barely there for the first few degrees, strong by 15°
+    var defocus = 0.0       // 0…1: hardly there for the first ten degrees, half by thirty
     var coverage = 1.0      // the overlay's opacity: 1 while folding, fading to 0 as the desktop comes back
     var angle = 0.0         // the smoothed lid angle, degrees
     var rest = 0.0          // the angle this fold started from
@@ -197,7 +197,7 @@ final class Fold {
             v.coverage = 0
         }
         let degrees = v.progress * (reference - rules.shut)
-        v.defocus = degrees * degrees / (degrees * degrees + 81)
+        v.defocus = Visual.defocus(degrees)
         v.angle = reference - degrees
         v.travel = travel
         return v
@@ -233,11 +233,15 @@ struct LidTrack {
 }
 
 extension Visual {
+    /// How soft the picture is after `degrees` of fold: hardly at all for the first ten, half at thirty, most by sixty.
+    /// (It was half by nine degrees: critics found every effect a blur by a fifth of the way closed.)
+    static func defocus(_ degrees: Double) -> Double { degrees * degrees / (degrees * degrees + 900) }
+
     /// A still moment of a fold from `reference` degrees, as the machine would show it once settled (checks, tiles).
     static func settled(_ p: Double, reference: Double = 100, shut: Double = 4) -> Visual {
         var v = Visual(progress: p, target: p, rest: reference)
         let degrees = p * (reference - shut)
-        v.defocus = degrees * degrees / (degrees * degrees + 81)
+        v.defocus = Visual.defocus(degrees)
         v.angle = reference - degrees
         v.travel = p
         return v

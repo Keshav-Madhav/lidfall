@@ -33,8 +33,10 @@ final class Hotkeys {
     private var refs: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
 
-    func register() {
-        guard refs.isEmpty else { return }
+    /// Whether both keys were taken (a test copy says so: --check verify presses them for real only then).
+    @discardableResult
+    func register() -> Bool {
+        guard refs.isEmpty else { return true }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let me = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(GetApplicationEventTarget(), { _, _, ctx in
@@ -47,6 +49,7 @@ final class Hotkeys {
             if RegisterEventHotKey(UInt32(key), UInt32(mods), EventHotKeyID(signature: OSType(0x4C444655), id: UInt32(i + 1)),
                                    GetApplicationEventTarget(), 0, &ref) == noErr, let ref { refs.append(ref) }
         }
+        return refs.count == 2
     }
 
     func unregister() {

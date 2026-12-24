@@ -2,16 +2,17 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The `--panel` process: Lidfall's settings, opened by the agent (from Finder or Spotlight, its icon, or Tidewall's
-/// "Open Lidfall") and gone the moment it closes, so nothing of the UI ever stays in memory. It drops from an anchor
-/// (the icon, or Tidewall's menu-bar button) or the top right of the main screen, and closes on a click outside, Esc,
-/// or when it loses the keyboard. It reads the lid itself, for the live angle, and talks to the agent for the rest.
+/// The `--panel` process: Lidfall's settings window, opened by the agent (from Finder or Spotlight, its menu-bar icon,
+/// or Tidewall's "Open Lidfall") and gone the moment its window closes, so nothing of the UI ever stays in memory. A
+/// proper window in the Tidewall family's style: it stays open while you work in other apps, has its own Dock icon and
+/// menu while it's open, and remembers where you put it. It reads the lid itself, for the live angle, and talks to the
+/// agent for the rest.
 enum PanelApp {
     static func run() -> Never {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
         let host = PanelHost()
         app.delegate = host
+        app.setActivationPolicy(host.offscreen ? .prohibited : .regular)
         app.run()
         exit(0)
     }
@@ -19,62 +20,53 @@ enum PanelApp {
 
 final class PanelHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = PanelModel()
-    private var window: KeyPanel!
+    private var window: NSWindow!
     private var sensor: LidSensor?
-    private var monitors: [Any] = []
-    private var size = CGSize(width: Panel.width, height: 440)
-    private var anchor: CGRect?
     private var parentWatch: DispatchSourceProcess?
-    private var bag = Set<AnyCancellable>()
     /// For the checks: a window far outside every display, never ordered in, and no sensor.
-    private let offscreen = UserDefaults.standard.bool(forKey: "offscreen")
+    let offscreen = UserDefaults.standard.bool(forKey: "offscreen")
+    static let size = CGSize(width: 1040, height: 700)
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        model.thumbnails = Thumbnails.make()
-        // the preview's frames follow the start angle (drawn again a moment after it stops moving)
-        model.$startAngle.removeDuplicates().debounce(for: .milliseconds(250), scheduler: RunLoop.main)
-            .sink { [weak self] s in guard let self else { return }; self.model.frames.setStart(s, keep: [self.model.effect] + (self.model.hover.map { [$0] } ?? [])) }
-            .store(in: &bag)
         model.tidewallInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "app.tidewall") != nil
-        model.onClose = { [weak self] in self?.close() }
-        DistributedNotificationCenter.default().addObserver(self, selector: #selector(state(_:)), name: Addon.Name.panelState, object: nil,
-                                                            suspensionBehavior: .deliverImmediately)
-        if offscreen {                                            // (--check panel closes it as a click outside would)
-            DistributedNotificationCenter.default().addObserver(self, selector: #selector(asked(_:)), name: Addon.Name.panelAction, object: nil,
-                                                                suspensionBehavior: .deliverImmediately)
-        }
+        model.onClose = { [weak self] in self?.window.performClose(nil) }
+        let dn = DistributedNotificationCenter.default()
+        dn.addObserver(self, selector: #selector(state(_:)), name: Addon.Name.panelState, object: nil, suspensionBehavior: .deliverImmediately)
+        dn.addObserver(self, selector: #selector(asked(_:)), name: Addon.Name.panelAction, object: nil, suspensionBehavior: .deliverImmediately)
         model.act("hello")
         if !offscreen, LidSensor.present() {
-            let s = LidSensor()
-            s.onReading = { [weak self] r in self?.model.angle = r.angle }
-            if s.open() { sensor = s; model.angle = s.readNow().map(Double.init) ?? model.angle }
+            let s = LidSensor(passive: true)                                  // (the agent sets its pace: fast while this is open)
+            s.onReading = { [weak self] r in self?.model.lid(r) }
+            if s.open() { sensor = s; if let a = s.readNow() { model.lid(Reading(time: ProcessInfo.processInfo.systemUptime, angle: Double(a))) } }
         }
-        // the agent ends: so does its panel
+        // the agent ends: so does its window
         let parent = getppid()
         let w = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
         w.setEventHandler { exit(0) }
         w.resume()
         parentWatch = w
-        anchor = UserDefaults.standard.string(forKey: "anchor").flatMap { s -> CGRect? in
-            let n = s.split(separator: ",").compactMap { Double($0) }
-            return n.count == 4 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
-        }
+        model.warm()
         buildWindow()
+        buildMenu()
         if offscreen {
             Addon.log("[panel] up, off screen")
             return
         }
-        place()
-        window.alphaValue = 0
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; window.animator().alphaValue = 1 }
-        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        monitors = [NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in self?.close() }].compactMap { $0 }
     }
 
     @objc private func asked(_ n: Notification) {
-        if n.userInfo?["id"] as? String == Addon.id, n.userInfo?["action"] as? String == "closePanel" { close() }
+        guard n.userInfo?["id"] as? String == Addon.id, let a = n.userInfo?["action"] as? String else { return }
+        switch a {
+        case "closePanel": window.performClose(nil)
+        case "front":                                                        // opened again while open
+            guard !offscreen else { return }
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        default: break
+        }
     }
 
     @objc private func state(_ n: Notification) {
@@ -82,81 +74,79 @@ final class PanelHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.take(info)
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !offscreen { window.makeKeyAndOrderFront(nil) }
+        return false
+    }
+
     private func buildWindow() {
-        let w = KeyPanel(contentRect: NSRect(x: -20000, y: -20000, width: size.width, height: size.height), styleMask: [.borderless, .nonactivatingPanel],
-                         backing: .buffered, defer: true)
-        w.isOpaque = false
-        w.backgroundColor = .clear
-        w.hasShadow = true
-        w.level = .popUpMenu
-        w.isReleasedWhenClosed = false
-        w.hidesOnDeactivate = false
-        w.animationBehavior = .none
-        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        let frame = offscreen ? NSRect(origin: NSPoint(x: -20000, y: -20000), size: PanelHost.size) : NSRect(origin: .zero, size: PanelHost.size)
+        let w = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = "Lidfall"
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.toolbar = NSToolbar(identifier: "lidfall")
+        w.toolbarStyle = .unified
+        w.isReleasedWhenClosed = false
         w.delegate = self
-        w.onCancel = { [weak self] in self?.close() }
-        w.onQuit = { [weak self] in self?.model.act("quit"); self?.close() }
+        w.tabbingMode = .disallowed
+        w.collectionBehavior = [.fullScreenNone]
+        // the sidebar shows what's behind the window, as Tidewall's does; the page draws its own background
         let back = NSVisualEffectView()
-        back.material = .popover
-        back.state = .active
-        back.wantsLayer = true
-        back.layer?.cornerRadius = 14
-        back.layer?.cornerCurve = .continuous
-        back.layer?.masksToBounds = true
-        let host = NSHostingView(rootView: Panel(m: model).fixedSize().onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] s in
-            guard let self, s.width > 10, s != self.size else { return }
-            self.size = s
-            if !self.offscreen { self.place() }               // content grew or shrank: the top edge stays put
-        })
-        host.sizingOptions = []
+        back.material = .sidebar
+        back.blendingMode = .behindWindow
+        back.state = .followsWindowActiveState
+        w.contentView = back
+        let host = NSHostingView(rootView: SettingsView(m: model))
+        host.frame = back.bounds
         host.autoresizingMask = [.width, .height]
         back.addSubview(host)
-        host.frame = back.bounds
-        w.contentView = back
-        size = NSHostingController(rootView: Panel(m: model).fixedSize()).sizeThatFits(in: CGSize(width: 2000, height: 3000))
+        if !offscreen {
+            w.center()
+            w.setFrameAutosaveName("LidfallSettings")
+        }
         window = w
     }
 
-    private func place() {
-        let a = anchor ?? {
-            let f = (NSScreen.screens.first ?? NSScreen.main)?.frame ?? .zero
-            return CGRect(x: f.maxX - 2, y: f.maxY - 2, width: 1, height: 1)
-        }()
-        let screen = NSScreen.screens.first { NSMouseInRect(NSPoint(x: a.midX, y: a.midY), $0.frame, false) } ?? NSScreen.main
-        guard let screen else { return }
-        window.setFrame(PanelHost.frame(size: size, under: a, in: screen.visibleFrame), display: true)
-        window.invalidateShadow()
-    }
-
-    /// Centred under what it hangs from, just below the menu bar, and always fully on screen.
-    static func frame(size: CGSize, under anchor: CGRect, in area: CGRect) -> CGRect {
-        let gap: CGFloat = 6
-        let height = min(size.height, area.height - gap * 2)
-        let x = min(max(anchor.midX - size.width / 2, area.minX + gap), area.maxX - size.width - gap)
-        return CGRect(x: x.rounded(), y: (area.maxY - gap - height).rounded(), width: size.width, height: height)
-    }
-
-    func windowDidResignKey(_ n: Notification) { close() }
-
-    private func close() {
-        monitors.forEach(NSEvent.removeMonitor)
-        monitors = []
-        sensor?.close()
-        guard !offscreen, window.isVisible else { exit(0) }
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.1; window.animator().alphaValue = 0 }) { exit(0) }
-    }
-
-    final class KeyPanel: NSPanel {
-        var onCancel: () -> Void = {}
-        var onQuit: () -> Void = {}
-        override var canBecomeKey: Bool { true }
-        override func cancelOperation(_ sender: Any?) { onCancel() }
-        override func performKeyEquivalent(with e: NSEvent) -> Bool {
-            if e.modifierFlags.contains(.command), e.charactersIgnoringModifiers == "q" { onQuit(); return true }
-            if e.modifierFlags.contains(.command), e.charactersIgnoringModifiers == "w" { onCancel(); return true }
-            return super.performKeyEquivalent(with: e)
+    private func buildMenu() {
+        let main = NSMenu()
+        func item(_ title: String, _ key: String, _ action: Selector) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.target = self
+            return i
         }
+        let app = NSMenu(title: "Lidfall")
+        app.addItem(item("About Lidfall", "", #selector(showAbout)))
+        app.addItem(.separator())
+        app.addItem(item("Settings…", ",", #selector(showSettings)))
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Lidfall", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(.separator())
+        app.addItem(item("Quit Lidfall", "q", #selector(quitLidfall)))
+        let appItem = NSMenuItem()
+        appItem.submenu = app
+        main.addItem(appItem)
+        let win = NSMenu(title: "Window")
+        win.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let winItem = NSMenuItem()
+        winItem.submenu = win
+        main.addItem(winItem)
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = win
+    }
+
+    @objc private func showAbout() { model.go(.about) }
+    @objc private func showSettings() { model.go(.settings) }
+    @objc private func quitLidfall() {
+        model.act("quit")
+        window.performClose(nil)
+    }
+
+    func windowWillClose(_ n: Notification) {
+        sensor?.close()
+        model.stop()
+        DispatchQueue.main.async { exit(0) }
     }
 }
 
@@ -177,8 +167,10 @@ enum Thumbnails {
         b0.waitUntilCompleted()
         let desk = Check.pixels(pb)
         var out: [Effect: NSImage] = [:]
+        // each at the moment that shows its idea best (Dusk later: night has to have come down a way)
+        let at: [Effect: Double] = [.ghost: 0.38, .hinge: 0.42, .card: 0.45, .roll: 0.36, .fold: 0.4, .drain: 0.4, .dusk: 0.62]
         for e in Effect.allCases {
-            var v = Visual.settled(progress)
+            var v = Visual.settled(at[e] ?? progress)
             v.defocus *= 0.5                                         // (a tile is small: less blur reads as the same)
             let b = r.queue.makeCommandBuffer()!
             r.encode(e, Uniforms.make(v, look: Look(), size: size, src: size, levels: chain.mipmapLevelCount), src: src, chain: chain, into: target, b)
