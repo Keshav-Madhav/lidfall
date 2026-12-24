@@ -1,0 +1,610 @@
+import AppKit
+import ScreenCaptureKit
+import ServiceManagement
+
+/// The resident process. At rest it holds the lid sensor's pushed reports and Tidewall's notices, and nothing else: no
+/// timer, no Metal, no window, no capture. When the lid starts down it makes the renderer ready; when a fold begins it
+/// takes the desktop's picture (a live stream, or one still), puts the overlay up and draws on display ticks while
+/// anything moves; when the lid rests it clears, closes the window, stops the stream a second later and lets Metal go
+/// a few seconds after that. Settings are written here only (the panel and Tidewall send `set`).
+final class Agent: NSObject, NSApplicationDelegate {
+    private let settings = Settings.shared
+    private let addon = Addon()
+    private let fold = Fold()
+    private let hotkeys = Hotkeys()
+    private var sensor: LidSensor?
+    private var renderer: Renderer?
+    private var show: Show?
+    private var capture: Capture?
+    private var display: (id: CGDirectDisplayID, sc: SCDisplay, at: Double)?
+    private var deadline: Timer?, linger: Timer?, cool: Timer?, trying: Timer?, updateTimer: Timer?
+    private var item: NSStatusItem?
+    private var iconShown = false
+    private var panel: Process?
+    private var updating: Process?
+    private var letGo: [(NotificationCenter, NSObjectProtocol)] = []
+    private var askedTidewall = false
+    private var poke: [DispatchSourceSignal] = []
+    private var captureScale = 1.0
+    /// The last live frame, for a fold that reuses a lingering stream (an unchanged desktop sends no new frame).
+    private var lastPicture: Picture?
+    private var triggerAt = 0.0
+    private var loginLaunch = false
+    private(set) var lastFold = ""
+
+    /// A test copy draws nothing: it reads the real sensor (passively) and runs the state machine, and only says what it
+    /// would show (--check addon, resident, panel). `-inert YES` makes any copy like that.
+    let inert = Addon.isTestCopy || UserDefaults.standard.bool(forKey: "inert")
+    static var now: Double { CACurrentMediaTime() }
+    private var log: (String) -> Void { Addon.log }
+
+    // MARK: launch
+
+    func applicationWillFinishLaunching(_ n: Notification) {
+        let e = NSAppleEventManager.shared().currentAppleEvent
+        loginLaunch = e?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        addon.onGoverned = { [weak self] _ in self?.syncIcon() }
+        addon.onOpen = { [weak self] anchor in
+            self?.askedTidewall = false
+            self?.openPanel(from: anchor)
+        }
+        addon.onAction = { [weak self] a in self?.act(a) }
+        addon.panelExtras = { [weak self] in self?.panelExtras() ?? [:] }
+        let resume = UserDefaults.standard.string(forKey: "resumeTidewall")?.split(separator: ":")
+        addon.start(following: resume.flatMap { r in r.first.flatMap { Int32($0) }.map { ($0, r.count > 1 ? String(r[1]) : nil) } })
+        settings.onChange.append { [weak self] key in self?.changed(key) }
+        fold.onEvent = { [weak self] e in self?.event(e) }
+        hotkeys.onPress = { [weak self] in self?.fold.stop(at: Agent.now) }
+        syncRules()
+        syncPower()
+        syncIcon()
+        startUpdates()
+        warmShaderCache()
+        if Addon.isTestCopy {                       // (--check addon: SIGUSR1 stands in for opening it again, SIGUSR2 for a fold's work)
+            for (sig, act) in [(SIGUSR1, { [weak self] in self?.reopen() }), (SIGUSR2, { [weak self] in self?.pretendFold() })] as [(Int32, () -> Void)] {
+                signal(sig, SIG_IGN)
+                let p = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+                p.setEventHandler(handler: act)
+                p.resume()
+                poke.append(p)
+            }
+        }
+        // first launch, or opened by you from Finder or Spotlight: the panel. (Tidewall and the login item open it in
+        // the background, and it stays out of sight.)
+        let first = !settings.store.bool(forKey: "launchedBefore")
+        settings.store.set(true, forKey: "launchedBefore")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, !Addon.isTestCopy else { return }
+            if first || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { self.openPanel(from: nil) }
+            else if !self.settings.enabled && self.loginLaunch { self.offMeansGone() }
+            Update.cameUp()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { malloc_zone_pressure_relief(nil, 0) }   // (launch's freed pages back to the system)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        reopen()
+        return false
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        if show != nil { fold.stop(at: Agent.now) }
+        capture?.stop()
+        sensor?.close()
+    }
+
+    // MARK: settings
+
+    private func changed(_ key: String) {
+        switch key {
+        case "enabled": syncPower(); syncIcon()
+        case "menuBarIcon": syncIcon()
+        case "startAngle", "clearWhenStill", "stillDelay": syncRules()
+        case "softness", "shadow", "strength": show?.look = .current; show?.wake()
+        case "autoUpdate": if settings.autoUpdate { spawnUpdate(manual: false) }
+        default: break
+        }
+    }
+
+    private func syncRules() {
+        fold.rules.startAngle = settings.startAngle
+        fold.rules.clearWhenStill = settings.clearWhenStill
+        fold.rules.stillDelay = settings.stillDelay
+        schedule()                                              // (the display's size is read when a fold begins, not at rest)
+    }
+
+    /// On: the sensor opens and the fold is armed. Off: the sensor closes; nothing runs.
+    private func syncPower() {
+        if settings.enabled && LidSensor.present() {
+            if sensor == nil {
+                let s = LidSensor(cadence: Cadence.Verdict(rawValue: settings.store.string(forKey: "sensorCadence") ?? "") ?? .unknown)
+                s.onReading = { [weak self] r in self?.reading(r) }
+                s.onCadence = { [weak self] v in self?.settings.store.set(v.rawValue, forKey: "sensorCadence"); self?.log("[sensor] \(v.rawValue)") }
+                sensor = s
+            }
+            if sensor?.open() == true {
+                fold.arm(at: Agent.now)
+                log("[fold] armed")
+            }
+        } else {
+            fold.disarm(at: Agent.now)
+            sensor?.close()
+            sensor = nil
+            log("[fold] off")
+        }
+    }
+
+    // MARK: the lid
+
+    private func reading(_ r: Reading) {
+        guard trying == nil else { return }                     // (Try It drives the fold meanwhile)
+        feed(r)
+    }
+
+    private func feed(_ r: Reading) {
+        fold.read(r)
+        if fold.phase == .armed, let rest = fold.rest, r.angle <= rest - 1, r.angle < settings.startAngle + 25 { warm() }
+        show?.wake()
+        schedule()
+    }
+
+    /// The lid has started down: get the renderer (and the display, for a picture) ready before a fold can begin.
+    private func warm() {
+        cool?.invalidate()
+        cool = nil
+        if inert { return }
+        if renderer == nil { renderer = try? Renderer() }
+        if settings.effect.needsDesktop, BuiltIn.permitted, let id = BuiltIn.displayID, display == nil || Agent.now - display!.at > 30 {
+            Capture.display(id) { [weak self] d, _ in if let d { self?.display = (id, d, Agent.now) } }
+        }
+        scheduleCool(6)
+    }
+
+    /// Lets Metal and the cached display go once nothing has needed them for a while.
+    private func scheduleCool(_ seconds: Double) {
+        cool?.invalidate()
+        let t = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+            guard let self, self.show == nil, self.fold.phase == .armed || self.fold.phase == .off else { return }
+            (self.renderer, self.display) = (nil, nil)
+            if self.capture?.running != true { self.capture = nil }
+            malloc_zone_pressure_relief(nil, 0)
+            self.log("[fold] resting: Metal released")
+        }
+        t.tolerance = 1
+        RunLoop.main.add(t, forMode: .common)
+        cool = t
+    }
+
+    /// The state machine's timers: one at a time, only while a fold needs one.
+    private func schedule() {
+        deadline?.invalidate()
+        deadline = nil
+        guard let d = fold.deadline else { return }
+        let t = Timer(timeInterval: max(0.001, d - Agent.now + 0.002), repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.fold.tick(Agent.now)
+            self.show?.wake()
+            self.schedule()
+        }
+        t.tolerance = 0.01
+        RunLoop.main.add(t, forMode: .common)
+        deadline = t
+    }
+
+    private func event(_ e: Fold.Event) {
+        switch e {
+        case .begin: begin()
+        case .clear: log("[fold] clears"); show?.wake()
+        case .end(let failOpen): end(failOpen: failOpen)
+        }
+        schedule()
+    }
+
+    // MARK: a fold
+
+    private func begin() {
+        cool?.invalidate()
+        triggerAt = Agent.now
+        log(String(format: "[fold] begins at %.0f°, from %.0f°", fold.angle ?? 0, fold.reference))
+        if inert { return fold.ready(at: Agent.now) }
+        guard let id = BuiltIn.displayID, let screen = NSScreen.screens.first(where: { $0.displayID == id }) else {
+            log("[fold] the built-in display is off or mirrored: nothing to show")
+            return fold.stop(at: Agent.now)
+        }
+        var effect = settings.effect
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { effect = .dusk }
+        if effect.needsDesktop && !BuiltIn.permitted { effect = .dusk }          // no Screen Recording yet: Dusk needs none
+        guard let r = renderer ?? (try? Renderer()) else { return fold.stop(at: Agent.now) }
+        renderer = r
+        let native = BuiltIn.pixels(id), rate = Pace.rate(screen, matchDisplay: settings.matchDisplay)
+        fold.rules.visible = 0.25 / Double(native.height)
+        hotkeys.register()
+        watchForLetGo()
+        func open(_ e: Effect, _ cs: CGColorSpace?) -> Show? {
+            guard let s = Show(effect: e, renderer: r, screen: screen, native: native, colorSpace: cs, rate: rate) else { return nil }
+            s.visual = { [weak self] t in self?.fold.visual(at: t) ?? Visual() }
+            s.drew = { [weak self] v, u in self?.drew(v, u) }
+            show = s
+            return s
+        }
+        func dusk() {
+            guard fold.phase == .starting else { return }
+            show?.close()
+            capture?.stop()
+            capture = nil
+            open(.dusk, nil)?.orderIn()
+            fold.ready(at: Agent.now)
+            show?.wake()
+        }
+        if !effect.needsDesktop { return dusk() }
+        if settings.capture == .still {
+            withDisplay(id) { d in
+                guard let d else { return dusk() }
+                Capture.still(display: d, native: native) { sample in          // (a moment's capture: holding self is fine)
+                    guard self.fold.phase == .starting else { return }
+                    guard let sample, let pic = Picture(sample, renderer: r), let s = open(effect, pic.colorSpace) else { return dusk() }
+                    s.setPicture(pic)
+                    s.orderIn()
+                    self.fold.ready(at: Agent.now)
+                    s.wake()
+                }
+            }
+            return
+        }
+        // live: the window goes in first (invisible), so the stream can leave Lidfall out
+        guard let s = open(effect, CGColorSpace(name: CGColorSpace.displayP3)) else { return dusk() }
+        s.orderIn()
+        if let c = capture, c.running, c.excludesApp, let last = lastPicture {   // (a stream lingering from a fold a moment ago)
+            linger?.invalidate()
+            captureScale = 1
+            c.resize(1, fps: rate)
+            s.setPicture(last)
+            fold.ready(at: Agent.now)
+            return
+        }
+        Capture.display(id) { d, content in
+            guard self.fold.phase == .starting else { return }
+            guard let d, let content else { return dusk() }
+            let me = content.applications.first { $0.processID == getpid() }
+            let mine = content.windows.filter { $0.owningApplication?.processID == getpid() }
+            let c = Capture(display: d, native: native)
+            c.onFrame = { sample in self.frame(sample) }          // (the agent lives as long as the process)
+            c.onStop = { _ in if self.fold.phase == .starting { dusk() } }
+            self.capture = c
+            self.captureScale = 1
+            c.start(excluding: me, windows: mine, scale: 1, fps: rate) { error in if error != nil { dusk() } }
+        }
+    }
+
+    private func withDisplay(_ id: CGDirectDisplayID, _ done: @escaping (SCDisplay?) -> Void) {
+        if let d = display, d.id == id { return done(d.sc) }
+        Capture.display(id) { [weak self] d, _ in
+            if let d { self?.display = (id, d, Agent.now) }
+            done(d)
+        }
+    }
+
+    private func frame(_ sample: CMSampleBuffer) {
+        guard let s = show, let r = renderer, let pic = Picture(sample, renderer: r) else { return }
+        lastPicture = pic
+        s.setPicture(pic)
+        if fold.phase == .starting { fold.ready(at: Agent.now) }
+    }
+
+    /// After each frame: the live stream gets the size the effect needs. Full size while it must match the desktop
+    /// exactly; half once the picture is soft or small enough that half looks the same; full again as it clears.
+    private func drew(_ v: Visual, _ u: Uniforms) {
+        guard let c = capture, c.running, let s = show else { return }
+        let want: Double
+        if fold.phase == .clearing { want = 1 }
+        else if captureScale == 1 { want = u.blur >= 2.5 || v.progress >= 0.3 ? 0.5 : 1 }
+        else { want = u.blur < 1 && v.progress < 0.15 ? 1 : 0.5 }
+        if want != captureScale {
+            captureScale = want
+            c.resize(want, fps: s.rate)
+        }
+    }
+
+    private func end(failOpen: Bool) {
+        hotkeys.unregister()
+        stopWatching()
+        if let s = show {
+            record(s)
+            s.close()
+            show = nil
+        }
+        log("[fold] ends\(failOpen ? " (let go)" : "")")
+        // the stream stops about a second after the lid rests (it rested as the clear began), or at once if let go
+        linger?.invalidate()
+        if let c = capture, c.running {
+            if failOpen { c.stop(); capture = nil; lastPicture = nil }
+            else {
+                let t = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
+                    guard let self, self.show == nil else { return }
+                    self.capture?.stop()
+                    self.capture = nil
+                    self.lastPicture = nil
+                }
+                RunLoop.main.add(t, forMode: .common)
+                linger = t
+            }
+        }
+        scheduleCool(4)
+        updateIfAway()
+    }
+
+    /// Esc, a Space change, sleep, the lock, a display change: let go at once.
+    private func watchForLetGo() {
+        guard letGo.isEmpty else { return }
+        let ws = NSWorkspace.shared.notificationCenter, nc = NotificationCenter.default, dc = DistributedNotificationCenter.default()
+        let stop: (Notification) -> Void = { [weak self] _ in self?.fold.stop(at: Agent.now) }
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            letGo.append((ws, ws.addObserver(forName: name, object: nil, queue: .main, using: stop)))
+        }
+        letGo.append((nc, nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: stop)))
+        letGo.append((dc, dc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main, using: stop)))
+    }
+
+    private func stopWatching() {
+        letGo.forEach { $0.0.removeObserver($0.1) }
+        letGo = []
+    }
+
+    /// What the fold cost, for `-stats YES` (~/Library/Logs/Lidfall.log) and the panel.
+    private func record(_ s: Show) {
+        let gpu = s.stats.gpu.sorted()
+        let first = s.stats.firstFrameAt.map { String(format: "%.0f ms", ($0 - triggerAt) * 1000) } ?? "none"
+        lastFold = String(format: "%@, %@, %d Hz: first frame %@ after the fold began, %d frames, %d pictures, GPU %.2f ms median, %.2f ms worst, %.1f s",
+                          s.effect.rawValue, s.effect.needsDesktop ? settings.capture.rawValue.lowercased() : "no picture", s.rate, first, s.stats.frames,
+                          s.stats.pictures, gpu.isEmpty ? 0 : gpu[gpu.count / 2], gpu.last ?? 0, Agent.now - s.began)
+        log("[fold] " + lastFold)
+        guard UserDefaults.standard.bool(forKey: "stats") else { return }
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Lidfall.log")
+        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile()
+            h.write(Data((ISO8601DateFormatter().string(from: Date()) + " " + lastFold + "\n").utf8))
+            try? h.close()
+        }
+    }
+
+    /// For --check resident: what a fold does to the process, as a real one does it: Metal made, a native-size picture
+    /// on an IOSurface, the blur chain, an overlay window with its CAMetalLayer and two drawables (far outside every
+    /// display, never ordered in), 120 frames into them, then all of it let go. Nothing is shown or captured.
+    private func pretendFold() {
+        guard Addon.isTestCopy else { return }
+        log("[fold] pretend fold: drawing off screen")
+        let w0 = 3024, h0 = 1964, native = CGSize(width: w0, height: h0)
+        guard let r = try? Renderer(), let pb = Desktop.pixelBuffer(width: w0, height: h0), let (src, keep) = r.texture(pb),
+              let chain = r.makeChain(width: w0, height: h0) else { return log("[fold] pretend fold failed") }
+        renderer = r
+        let w = NSPanel(contentRect: NSRect(x: -20000, y: -20000, width: 1512, height: 982), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        let l = CAMetalLayer()
+        (l.device, l.pixelFormat, l.framebufferOnly, l.maximumDrawableCount, l.drawableSize) = (r.device, Renderer.format, true, 2, native)
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: 1512, height: 982))
+        v.wantsLayer = true
+        v.layer = l
+        w.contentView = v
+        var drawn = 0
+        for i in 0..<120 {
+            autoreleasepool {
+                guard let d = l.nextDrawable(), let b = r.queue.makeCommandBuffer() else { return }
+                if i == 0 { r.buildChain(from: src, into: chain, b) }
+                r.encode(.ghost, Uniforms.make(.settled(Double(i) / 120), look: .current, size: native, src: native, levels: chain.mipmapLevelCount),
+                         src: src, chain: chain, into: d.texture, b)
+                b.present(d)
+                b.commit()
+                b.waitUntilCompleted()
+                drawn += 1
+            }
+        }
+        _ = keep
+        w.contentView = nil
+        w.close()
+        log("[fold] pretend fold drawn (\(drawn) frames)")
+        scheduleCool(UserDefaults.standard.double(forKey: "coolAfter") > 0 ? UserDefaults.standard.double(forKey: "coolAfter") : 4)
+    }
+
+    // MARK: Try It
+
+    /// Plays one fold on the built-in display with a pretend lid: down to 28° over a second, a moment there, and back.
+    private func tryIt() {
+        guard fold.phase == .armed, trying == nil else { return log("[try] not now (\(fold.phase.rawValue))") }
+        let top = max(fold.angle ?? 110, settings.startAngle + 8), t0 = Agent.now
+        log("[try] plays from \(Int(top))°")
+        fold.read(Reading(time: t0, angle: top))
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            let t = Agent.now - t0
+            func ease(_ x: Double) -> Double { let c = min(1, max(0, x)); return c * c * (3 - 2 * c) }
+            let a = t < 1.0 ? top - (top - 28) * ease(t / 1.0) : t < 2.2 ? 28 : top - (top - 28) * (1 - ease((t - 2.2) / 0.8))
+            self.fold.read(Reading(time: Agent.now, angle: a.rounded()))
+            self.show?.wake()
+            self.schedule()
+            if t > 3.0 && self.fold.phase == .armed {
+                timer.invalidate()
+                self.trying = nil
+                self.log("[try] done")
+            } else if t > 6 {                                       // (never hold the real lid off for long)
+                timer.invalidate()
+                self.trying = nil
+                self.fold.stop(at: Agent.now)
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        trying = t
+    }
+
+    // MARK: actions (Tidewall's and the panel's)
+
+    private func act(_ a: String) {
+        switch a {
+        case "try": tryIt()
+        case "checkUpdate": spawnUpdate(manual: true)
+        case "restartToUpdate": if !Update.install() { spawnUpdate(manual: true) }
+        case "quit": NSApp.terminate(nil)
+        case "hello": addon.postPanel()
+        case "open": openPanel(from: nil)
+        case "loginOn", "loginOff":
+            guard !Addon.isTestCopy else { return log("[login] would turn \(a == "loginOn" ? "on" : "off")") }
+            if a == "loginOn" { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+            addon.postPanel()
+        default: break
+        }
+    }
+
+    /// What only the agent knows, for the panel.
+    private func panelExtras() -> [String: Any] {
+        var o: [String: Any] = ["permitted": BuiltIn.permitted, "sensor": LidSensor.present(), "tidewall": addon.tidewall != 0 ? (addon.mode ?? "both") : "none",
+                                "update": Update.outcome, "lastFold": lastFold, "testCopy": Addon.isTestCopy,
+                                "reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion]
+        if !Addon.isTestCopy { o["login"] = SMAppService.mainApp.status == .enabled }
+        if let a = fold.angle { o["angle"] = a }
+        return o
+    }
+
+    // MARK: the panel (a process of its own, there only while it's open)
+
+    /// Opened again (Finder, Spotlight) while it runs: the panel, from the icon; while Tidewall's menu carries it, from
+    /// Tidewall's button (asked for, answered with `open`), or after 1 s without an answer at the top right.
+    private func reopen() {
+        if iconShown, let b = item?.button, let w = b.window { return openPanel(from: w.convertToScreen(b.frame), icon: true) }
+        guard addon.governed else { return openPanel(from: nil) }
+        askedTidewall = true
+        addon.request("openPanel")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.askedTidewall else { return }
+            self.askedTidewall = false
+            self.openPanel(from: nil)
+        }
+    }
+
+    private func openPanel(from anchor: CGRect?, icon: Bool = false) {
+        if let p = panel, p.isRunning { return log("[panel] already open") }
+        let where_ = anchor.map { String(format: "under %.0f,%.0f,%.0f,%.0f%@", $0.minX, $0.minY, $0.width, $0.height, icon ? " from its icon" : "") } ?? "at the top right"
+        log("[panel] opens \(where_)")
+        let p = Process()
+        p.executableURL = Bundle.main.executableURL
+        var args = ["--panel"]
+        if let a = anchor { args += ["-anchor", "\(a.minX),\(a.minY),\(a.width),\(a.height)"] }
+        if Addon.isTestCopy { args += ["-addonID", Addon.id, "-offscreen", "YES"] }
+        if UserDefaults.standard.bool(forKey: "offscreen") { args += ["-offscreen", "YES"] }
+        p.arguments = args
+        p.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.panel = nil
+                self.addon.panelOpen = false
+                self.log("[panel] closed")
+                if !self.settings.bool("governedNoteSeen") && self.addon.governed { self.settings.set("governedNoteSeen", true) }
+                self.offMeansGone()
+            }
+        }
+        do { try p.run() } catch { return log("[panel] couldn't start: \(error)") }
+        panel = p
+        addon.panelOpen = true
+    }
+
+    /// Standalone with the power off and no icon, nothing needs Lidfall running: it quits once the panel closes.
+    private func offMeansGone() {
+        guard !settings.enabled, addon.tidewall == 0, !iconShown, panel == nil, !Addon.isTestCopy || UserDefaults.standard.bool(forKey: "offMeansGone") else { return }
+        log("[agent] off, alone, no icon: quits")
+        NSApp.terminate(nil)
+    }
+
+    // MARK: the menu-bar icon (optional)
+
+    /// Shown when you ask for it (Menu bar icon) and Tidewall's menu doesn't carry Lidfall, or when Tidewall is set to
+    /// "Both icons". A test copy only says so.
+    private func syncIcon() {
+        let want = addon.mode == "both" || (!addon.governed && addon.mode != "tidewall" && settings.menuBarIcon)
+        guard want != iconShown else { return }
+        iconShown = want
+        if Addon.isTestCopy { return log("[icon] \(want ? "shown" : "hidden")") }
+        if want {
+            let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            i.button?.image = Glyph.image
+            i.button?.target = self
+            i.button?.action = #selector(iconClicked)
+            i.button?.appearsDisabled = !settings.enabled
+            i.isVisible = true
+            item = i
+        } else if let i = item {
+            NSStatusBar.system.removeStatusItem(i)
+            item = nil
+        }
+        offMeansGone()
+    }
+
+    @objc private func iconClicked() {
+        if let p = panel, p.isRunning { return p.terminate() }
+        if let b = item?.button, let w = b.window { openPanel(from: w.convertToScreen(b.frame), icon: true) }
+    }
+
+    // MARK: updates
+
+    private func startUpdates() {
+        guard Update.off == nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Update.testFeed ? 5 : 60)) { [weak self] in
+            if self?.settings.autoUpdate == true { self?.spawnUpdate(manual: false) }
+        }
+        let t = Timer(timeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            if self?.settings.autoUpdate == true { self?.spawnUpdate(manual: false) }
+        }
+        t.tolerance = 60
+        RunLoop.main.add(t, forMode: .common)
+        updateTimer = t
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in self?.updateIfAway() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.updateIfAway() }
+    }
+
+    /// The checking and downloading happen in a process of their own, so this one never loads the network stack.
+    private func spawnUpdate(manual: Bool) {
+        if let why = Update.off {
+            if manual { log("[update] off: \(why)") }
+            return
+        }
+        guard updating == nil else { return }
+        let p = Process()
+        p.executableURL = Bundle.main.executableURL
+        p.arguments = ["--update", manual ? "manual" : "auto"]
+        p.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.updating = nil
+                self?.addon.changed()
+                self?.updateIfAway()
+            }
+        }
+        if (try? p.run()) != nil { updating = p }
+    }
+
+    /// An update waiting, automatic updates on, you away (the screen locked or asleep) and no fold showing: install.
+    private func updateIfAway() {
+        guard settings.autoUpdate, Update.staged != nil, show == nil, Update.cantInstall == nil else { return }
+        let locked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        guard locked || CGDisplayIsAsleep(CGMainDisplayID()) != 0 else { return }
+        _ = Update.install()
+    }
+
+    /// The first time a version runs, its shaders are compiled once in a process of its own: the system keeps the result,
+    /// so a fold's Metal takes a few milliseconds, and this process never holds a compiler.
+    private func warmShaderCache() {
+        guard !Addon.isTestCopy, settings.store.string(forKey: "warmed") != Addon.version else { return }
+        let p = Process()
+        p.executableURL = Bundle.main.executableURL
+        p.arguments = ["--warm"]
+        p.terminationHandler = { [weak self] p in
+            if p.terminationStatus == 0 { DispatchQueue.main.async { self?.settings.store.set(Addon.version, forKey: "warmed") } }
+        }
+        try? p.run()
+    }
+}
+
+extension NSScreen {
+    var displayID: CGDirectDisplayID? { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
+}

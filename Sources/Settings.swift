@@ -1,0 +1,162 @@
+import Foundation
+
+/// The effects. Six bend a picture of the desktop and need Screen Recording; Dusk draws over the real desktop through
+/// a transparent window and needs nothing.
+enum Effect: String, CaseIterable, Identifiable {
+    case ghost = "Ghost", hinge = "Hinge", card = "Card", roll = "Roll", fold = "Fold", drain = "Drain", dusk = "Dusk"
+    var id: String { rawValue }
+    /// Its fragment function in Shaders.metal.
+    var function: String { rawValue.lowercased() }
+    var needsDesktop: Bool { self != .dusk }
+    /// One line, for the panel.
+    var about: String {
+        switch self {
+        case .ghost: return "Your desktop holds still in the air as the glass tilts toward you."
+        case .hinge: return "Your desktop swells from the hinge and goes soft."
+        case .card: return "Your desktop tips back from the hinge like a card."
+        case .roll: return "Your desktop rolls up from the top and down to the hinge."
+        case .fold: return "The top half folds down over the bottom like a page."
+        case .drain: return "Your desktop drains away into water at the hinge."
+        case .dusk: return "Night comes down from the top, with a light along the hinge."
+        }
+    }
+}
+
+/// How the desktop is pictured during a fold.
+enum CaptureMode: String, CaseIterable, Identifiable {
+    case live = "Live", still = "Still"
+    var id: String { rawValue }
+    var label: String { self == .live ? "Live" : "Still frame (lighter)" }
+}
+
+/// Lidfall's settings. The agent is the only process that writes them (the panel and Tidewall send `set` and read the
+/// state back), so this class holds plain values and calls back on a change: the agent never loads SwiftUI or Combine.
+final class Settings {
+    static let shared = Settings()
+
+    /// Where a test keeps its settings instead of yours: a test copy (`-addonID` other than lidfall) and the offline
+    /// checks have a domain of their own, so no test can change the real ones. nil: the app's own.
+    static let scratch: String? = {
+        if Addon.isTestCopy { return "app.lidfall.test-" + Addon.id }
+        return CommandLine.arguments.contains("--check") ? "app.lidfall.check" : nil
+    }()
+    let store = Settings.scratch.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+
+    static let defaults: [String: Any] = [
+        "enabled": true, "effect": Effect.ghost.rawValue, "strength": 0.5, "startAngle": 90.0, "clearWhenStill": true,
+        "stillDelay": 2.0, "softness": 0.65, "shadow": 0.65, "capture": CaptureMode.live.rawValue, "smoothness": "Display",
+        "autoUpdate": true,
+        // the panel's own, never a Tidewall field
+        "menuBarIcon": false, "governedNoteSeen": false,
+    ]
+
+    /// Called with the key after every change, wherever it came from.
+    var onChange: [(String) -> Void] = []
+
+    private init() { store.register(defaults: Settings.defaults) }
+
+    func bool(_ k: String) -> Bool { store.bool(forKey: k) }
+    func number(_ k: String) -> Double { Settings.clamp(k, store.double(forKey: k)) }
+    func word(_ k: String) -> String { store.string(forKey: k) ?? (Settings.defaults[k] as? String ?? "") }
+
+    var enabled: Bool { bool("enabled") }
+    var effect: Effect { Effect(rawValue: word("effect")) ?? .ghost }
+    var capture: CaptureMode { CaptureMode(rawValue: word("capture")) ?? .live }
+    var startAngle: Double { number("startAngle") }
+    var clearWhenStill: Bool { bool("clearWhenStill") }
+    var stillDelay: Double { number("stillDelay") }
+    var strength: Double { number("strength") }
+    var softness: Double { number("softness") }
+    var shadow: Double { number("shadow") }
+    var matchDisplay: Bool { word("smoothness") != "60" }
+    var autoUpdate: Bool { bool("autoUpdate") }
+    var menuBarIcon: Bool { bool("menuBarIcon") }
+
+    func set(_ key: String, _ value: Any) {
+        store.set(value, forKey: key)
+        onChange.forEach { $0(key) }
+    }
+}
+
+/// One setting as the panel shows it and Tidewall names it. Resources/TidewallAddon.json describes the same settings
+/// for Tidewall's Add-ons page; `--check manifest` makes sure the two agree (keys, kinds, ranges, defaults, words).
+struct Field {
+    enum Kind: Equatable { case toggle, choice([String]), slider(ClosedRange<Double>) }
+    let key: String, label: String, kind: Kind
+    var help: String? = nil
+    /// A choice's words, when they aren't its stored values.
+    var words: [String]? = nil
+}
+
+extension Settings {
+    /// Every setting Tidewall can see and change, in the panel's order. (enabled is the main switch.)
+    static let fields: [Field] = [
+        Field(key: "enabled", label: "Lidfall", kind: .toggle, help: "Off: nothing runs and nothing is captured."),
+        Field(key: "effect", label: "Effect", kind: .choice(Effect.allCases.map(\.rawValue)),
+              help: "Dusk needs no permission. The others bend a picture of your desktop, so they need Screen Recording."),
+        Field(key: "strength", label: "Strength", kind: .slider(0...1), help: "How far the effect goes at each angle."),
+        Field(key: "startAngle", label: "Starts below", kind: .slider(40...140),
+              help: "The lid angle where it begins. It also waits for the lid to drop 3° from where it rested, so a nudge does nothing."),
+        Field(key: "clearWhenStill", label: "Clear when still", kind: .toggle, help: "Hold the lid still at any angle and your desktop comes back."),
+        Field(key: "stillDelay", label: "After", kind: .slider(1...5), help: "How long the lid holds still before your desktop comes back."),
+        Field(key: "softness", label: "Softness", kind: .slider(0...1), help: "How soft your desktop goes as the lid comes down."),
+        Field(key: "shadow", label: "Shadow", kind: .slider(0...1), help: "How dark it gets toward the edges as the lid comes down."),
+        Field(key: "capture", label: "Desktop", kind: .choice(CaptureMode.allCases.map(\.rawValue)),
+              help: "Live: your desktop keeps moving while you fold, a playing video too. Still frame: one picture as the fold starts, lighter on your Mac.",
+              words: CaptureMode.allCases.map(\.label)),
+        Field(key: "smoothness", label: "Smoothness", kind: .choice(["Display", "60"]),
+              help: "Match display: as smooth as your display on power, 60 Hz on battery.", words: ["Match display", "60 Hz"]),
+        Field(key: "autoUpdate", label: "Check for updates automatically", kind: .toggle,
+              help: "Looks for a new version on GitHub at launch and every 6 hours, and installs it while you’re away. Off: only when you ask."),
+    ]
+    static func field(_ key: String) -> Field? { fields.first { $0.key == key } }
+    static func range(_ key: String) -> ClosedRange<Double> {
+        if case .slider(let r)? = field(key)?.kind { return r }
+        return 0...1
+    }
+    static func clamp(_ key: String, _ v: Double) -> Double {
+        let r = range(key)
+        return v.isFinite ? min(r.upperBound, max(r.lowerBound, v)) : (defaults[key] as? Double ?? r.lowerBound)
+    }
+
+    /// A setting as Tidewall's messages carry it: a Bool, a number, or a choice's stored word.
+    func wire(_ key: String) -> Any? {
+        guard let f = Settings.field(key) else { return nil }
+        switch f.kind {
+        case .toggle: return bool(key)
+        case .slider: return number(key)
+        case .choice(let options): return options.contains(word(key)) ? word(key) : Settings.defaults[key]
+        }
+    }
+
+    /// All of them, by key.
+    var wireValues: [String: Any] {
+        Dictionary(uniqueKeysWithValues: Settings.fields.compactMap { f in wire(f.key).map { (f.key, $0) } })
+    }
+
+    /// Changes one setting from a message, live (and saved, as every change is). A value of the wrong kind or an
+    /// unknown key is ignored (false); a number out of range is brought into it. `panelKeys` also lets the panel's own
+    /// settings through (Tidewall never sends them).
+    @discardableResult
+    func apply(_ key: String, _ value: Any, panelKeys: Bool = false) -> Bool {
+        let isBool = (value as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false
+        if panelKeys, ["menuBarIcon", "governedNoteSeen"].contains(key) {
+            guard isBool, let b = value as? Bool else { return false }
+            set(key, b)
+            return true
+        }
+        guard let f = Settings.field(key) else { return false }
+        switch f.kind {
+        case .toggle:
+            guard isBool, let b = value as? Bool else { return false }
+            set(key, b)
+        case .slider:
+            guard !isBool, let n = (value as? NSNumber)?.doubleValue, n.isFinite else { return false }
+            set(key, Settings.clamp(key, n))
+        case .choice(let options):
+            guard let w = value as? String, options.contains(w) else { return false }
+            set(key, w)
+        }
+        return true
+    }
+}
