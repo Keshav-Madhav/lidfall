@@ -1,3 +1,22 @@
+# Live session 2 (about 10 minutes, only the lid)
+
+Everything else is proven without hands now: `tools/test.sh` (folds drawn off screen with real numbers, the window in
+every state, the sensor's pace) and `Lidfall --check verify` (the menu-bar icon on and off through Accessibility, Esc and
+⌃⌥⌘L pressed for real during a fold, a Space change, sleep, the displays sleeping, a display change and the lock
+letting go, Try It, Reduce Motion playing Dusk). What only the lid can show, with the installed build running:
+
+1. **Cold start** (2 min). Leave the lid still for a minute, then `$B --check lidlog 40` and close it in one go to about
+   45°, hold 3 s, open. Then slowly, then fast, twice each. Gate: about 10 reports a second while it moves (asked of
+   the sensor, no polling), a new reading every ~100 ms, and the first change seen within the rest pace (~300 ms).
+2. **Real folds, measured** (4 min). `tools/measure.sh Lidfall 60 live-2` (the agent, its window and helpers now
+   counted apart) while you fold four times: slow, fast, a pause halfway, a nudge. Then `tail -4 ~/Library/Logs/Lidfall.log`.
+   Gates: the agent under about 210 MB at the peak and back to about 15 MB at rest; first frame about 50 ms after
+   the fold begins; nothing steps or jumps while the lid moves (by eye: Ghost, then Card).
+3. **The lid shut** (2 min). Close the lid fully for 3 s and open it: the overlay is gone and the desktop is as it was.
+4. **The window following your lid** (1 min). With Lidfall's window open, move the lid: the MacBook follows it.
+
+---
+
 # The live session (about 50 minutes, with you at the Mac)
 
 Everything that could be built and proven offline is done: `tools/test.sh` passes on the release and development

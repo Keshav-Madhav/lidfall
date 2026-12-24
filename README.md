@@ -13,9 +13,9 @@ Start to close the lid and your desktop goes with it: it tips back like a card, 
 hinge or drains away like water. Open it again and everything is where it was. Hold the lid still at any angle and
 the screen clears, so you can keep working at whatever angle you like.
 
-It costs close to nothing while the lid rests. There is no timer and no screen capture then: the lid sensor sends
-one report a second by itself, and Lidfall waits for it. Everything a fold needs is made when the lid starts down
-and let go a few seconds after it stops.
+It costs close to nothing while the lid rests. There is no timer and no screen capture then: the lid sensor sends its
+reading by itself, a few times a second, and Lidfall waits for it. Everything a fold needs is made when the lid starts
+down and let go a few seconds after it stops.
 
 ## Get it
 
@@ -41,11 +41,12 @@ updates itself.
 
 ## Use
 
-Open Lidfall and its panel drops from the top of the screen. At its top a MacBook closes its lid while its screen
-plays the chosen effect on your own wallpaper: hover an effect to see it, drag across the MacBook to move the lid, and
-the dashed lid marks where the effect starts (90° unless you change Starts below). Then Clear when still, Softness and
-More. Lidfall needs no menu-bar icon; turn one on in More if you'd like the panel a click away. Opening the app again
-brings the panel back.
+Open Lidfall and its window opens. On its Effect page a MacBook closes its lid while its screen plays the chosen effect
+on your own wallpaper: hover an effect's tile to see it, click it to use it, and drag the MacBook's lid up or down to
+move it by any amount. The dashed lid marks where the effect starts (90° unless you change Plays below). When you move
+your own lid, the MacBook follows it. Settings has the rest: when it plays, how it looks, live or still, and the
+optional menu-bar icon. The window stays open while you work elsewhere; closing it ends its process, and Lidfall carries
+on. Opening the app again brings the window back.
 
 | Effect | What it does |
 |---|---|
@@ -76,19 +77,26 @@ Try It). Tidewall offers it only on a Mac that has a lid sensor. Lidfall works e
 
 ## How it stays light
 
-- **At rest:** the agent holds the lid sensor's pushed reports and nothing else. Measured on a 14-inch MacBook Pro
-  (M5 Pro): about 0.01% of a core, one wake-up a second (the sensor's own report), and about 9 MB of memory, of
-  which 8 MB is what any AppKit app costs on macOS 27.
-- **The settings panel** is a separate process that exists only while it's open.
+- **At rest:** the agent holds the lid sensor's reports and nothing else. Left alone the sensor reports once a second
+  and never on a change, so Lidfall asks the sensor itself for a pace (no polling): every 100 ms while the lid moves,
+  its fastest (it refreshes its reading 10 times a second), and slower at rest, as slow as the lid's angle allows: about
+  every 275 ms when you work at 115° with the effect starting at 90°. Between readings the picture glides, so motion
+  stays smooth. Measured on a 14-inch MacBook Pro (M5 Pro) with the lid at 105° (a report every 150 ms): about 0.045%
+  of a core and 8.5 MB of memory, of which 8.2 MB is what any AppKit app costs on macOS 27.
+- **The settings window** is a separate process that exists only while it's open. Its MacBook is drawn by the GPU, a
+  few hundredths of a millisecond a frame, and only while the window can be seen.
 - **Updates** are checked by a short-lived process of their own, so the agent never loads the network stack.
-- **During a fold:** ScreenCaptureKit runs only while folding and stops about a second after the lid rests. It asks
-  only for the size the effect needs (full size while the overlay must match your desktop exactly, half once it's
-  soft), BGRA, no cursor, the shortest queue, and hands each frame to Metal as an IOSurface without a copy. The blur
-  is built on the GPU at half size from each new frame. Each effect takes 0.2 to 0.6 ms of GPU per frame at the
-  display's full resolution. Frames are drawn only while something visibly changes: hold the lid still mid-fold and
-  drawing stops within a fifth of a second.
+- **During a fold:** one still at the display's own size makes the first frame match your desktop exactly. Live adds a
+  ScreenCaptureKit stream at half size, at most 60 frames a second, only while folding and for a moment after; its
+  frames are drawn once the picture is soft enough that half size looks the same, and the overlay itself drops to half
+  size then too. Frames go to Metal as IOSurfaces without a copy; the blur is built on the GPU from each new frame.
+  Each effect takes 0.3 to 0.8 ms of GPU per frame at the display's full resolution. Frames are drawn only while
+  something visibly changes. Measured off screen with real capture (`--check folds screen`): about 206 MB at the peak
+  of a fold, as Activity Monitor counts it, of which 74 MB is the GPU context any app gets on its first Metal frame on
+  this Mac, and about 4% of a core at 60 Hz.
 - **Frame rate:** your display's own on power, 60 Hz on battery, 30 when the Mac runs hot.
-- **After a fold:** the window, layer, pictures and Metal are released; memory is back to about 13 MB within seconds.
+- **After a fold:** the window, layer, pictures, stream and Metal are released; memory is back to about 13 MB within
+  seconds.
 
 ## Build and test
 
