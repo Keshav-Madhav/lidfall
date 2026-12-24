@@ -3,6 +3,8 @@
 <p align="center">Your desktop follows the lid as it closes.<br>
 A small macOS app that reads your MacBook's hinge and bends the desktop with it, then gets out of the way.</p>
 
+<p align="center"><img src="docs/lidfall.jpg" width="860" alt="Lidfall's icon, a MacBook with its lid leaning toward you, beside a Midnight MacBook at blue hour"></p>
+
 <p align="center">Free and open source · macOS 14+ on an Apple Silicon MacBook · no account, no tracking</p>
 
 <p align="center"><img src="docs/effects.jpg" width="860" alt="Seven ways the desktop moves as the lid comes down: Ghost, Hinge, Card, Roll, Fold, Drain and Dusk"></p>

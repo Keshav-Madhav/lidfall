@@ -1,29 +1,25 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Lidfall's menu-bar glyph, drawn in code as a template (macOS colours it): the lid tipping toward you over the deck,
-/// with the light along the hinge. The app icon's gesture at 18 points.
+/// Lidfall's menu-bar glyph, drawn in code as a template (macOS colours it), from the app icon: the lid leaning toward
+/// you with the notch in its top edge, and the deck below it, wider. tools/icon.swift draws the same.
 enum Glyph {
     static var image: NSImage {
         let i = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
-            NSColor.black.setStroke()
+            NSColor.black.set()
             let lid = NSBezierPath()
-            lid.move(to: NSPoint(x: 5.2, y: 12.2)); lid.line(to: NSPoint(x: 12.8, y: 12.2))
-            lid.line(to: NSPoint(x: 14.4, y: 4.6)); lid.line(to: NSPoint(x: 3.6, y: 4.6)); lid.close()
+            lid.move(to: NSPoint(x: 7.6, y: 3.6)); lid.line(to: NSPoint(x: 3.4, y: 3.6)); lid.line(to: NSPoint(x: 4.6, y: 11.4))
+            lid.line(to: NSPoint(x: 13.4, y: 11.4)); lid.line(to: NSPoint(x: 14.6, y: 3.6)); lid.line(to: NSPoint(x: 10.4, y: 3.6))
             lid.lineWidth = 1.5
             lid.lineJoinStyle = .round
+            lid.lineCapStyle = .round
             lid.stroke()
+            NSBezierPath(roundedRect: NSRect(x: 7.6, y: 2.85, width: 2.8, height: 2.3), xRadius: 0.9, yRadius: 0.9).fill()   // the notch
             let deck = NSBezierPath()
-            deck.move(to: NSPoint(x: 2, y: 14.6)); deck.line(to: NSPoint(x: 16, y: 14.6))
+            deck.move(to: NSPoint(x: 1.9, y: 14.2)); deck.line(to: NSPoint(x: 16.1, y: 14.2))
             deck.lineWidth = 1.5
             deck.lineCapStyle = .round
             deck.stroke()
-            NSColor.black.withAlphaComponent(0.55).setStroke()
-            let light = NSBezierPath()
-            light.move(to: NSPoint(x: 6.4, y: 10.6)); light.line(to: NSPoint(x: 11.6, y: 10.6))
-            light.lineWidth = 1.5
-            light.lineCapStyle = .round
-            light.stroke()
             return true
         }
         i.isTemplate = true
