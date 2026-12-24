@@ -25,12 +25,14 @@ extension Check {
         app.setActivationPolicy(.accessory)
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let thumbs = Thumbnails.make()
+        let frames = PreviewFrames(start: 90)
+        Effect.allCases.forEach(frames.makeNow)
         struct Shot { let name, note: String; let set: (PanelModel) -> Void }
         let shots = [
             Shot(name: "default", note: "First look: Ghost, the lid at 112°, plays below 90°, no Tidewall") { _ in },
             Shot(name: "permission", note: "Before Screen Recording is allowed: Dusk plays meanwhile") { $0.permitted = false },
-            Shot(name: "folding", note: "Mid-fold: the lid at 62°, inside the band; Fold chosen") { $0.angle = 62; $0.effect = .fold },
-            Shot(name: "start", note: "The start angle dragged to 120°; Card chosen") { $0.startAngle = 120; $0.effect = .card },
+            Shot(name: "folding", note: "The preview mid-fold (54°), Fold chosen") { $0.effect = .fold },
+            Shot(name: "start", note: "The start angle at 120°; Card chosen") { $0.startAngle = 120; $0.effect = .card },
             Shot(name: "still", note: "Clear when still unfolded") { $0.unfolded = .still; $0.effect = .roll },
             Shot(name: "more", note: "More unfolded, alone (no Tidewall): menu bar icon and login rows") { $0.unfolded = .more; $0.login = true },
             Shot(name: "about", note: "About, with the credits") { $0.unfolded = .about; $0.effect = .drain },
@@ -54,7 +56,9 @@ extension Check {
                 m.connected = true
                 m.login = nil
                 m.thumbnails = thumbs
+                m.frames = frames
                 shot.set(m)
+                if shot.name == "folding" { m.previewAngle = 54 } else if shot.name == "default" { m.previewAngle = 104 }
                 let host = NSHostingView(rootView: Panel(m: m).fixedSize().environment(\.controlActiveState, .key))
                 let size = host.fittingSize
                 let back = Backing(frame: NSRect(origin: .zero, size: size))

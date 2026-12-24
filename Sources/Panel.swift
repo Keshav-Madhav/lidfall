@@ -30,6 +30,11 @@ final class PanelModel: ObservableObject {
     @Published var connected = false
     @Published var unfolded: Fold?
     enum Fold { case still, more, about }
+    /// The effect under the pointer in the strip: the preview plays it while it's there.
+    @Published var hover: Effect?
+    /// The preview's frames (the panel process makes them), and the lid angle it shows when it isn't playing (shots).
+    var frames = PreviewFrames(start: 90)
+    var previewAngle = 72.0
     /// Shots: no messages, no sensor.
     var pretend = false
     var onClose: () -> Void = {}
@@ -96,7 +101,7 @@ struct Panel: View {
             }
             .padding(.horizontal, 14).padding(.bottom, 4)
             Group {
-                Dial(m: m).padding(.horizontal, 14)
+                MacBookPreview(m: m, frames: m.frames).padding(.horizontal, 0)
                 note
                 strip
                 Divider().padding(.horizontal, 6).padding(.bottom, 4)
@@ -130,7 +135,7 @@ struct Panel: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 ForEach(Effect.allCases) { e in
-                    Button { m.effect = e; m.set("effect", e.rawValue) } label: {
+                    Button { m.effect = e; m.set("effect", e.rawValue); m.frames.want(e) } label: {
                         VStack(spacing: 3) {
                             Group {
                                 if let img = m.thumbnails[e] { Image(nsImage: img).resizable() } else { Rectangle().fill(Color.secondary.opacity(0.2)) }
@@ -144,12 +149,15 @@ struct Panel: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .onHover { inside in
+                        if inside { m.hover = e; m.frames.want(e) } else if m.hover == e { m.hover = nil }
+                    }
                     .help(e.about)
                     .accessibilityLabel(e.rawValue)
                     .accessibilityAddTraits(m.effect == e ? .isSelected : [])
                 }
             }
-            Text(m.effect.about).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text((m.hover ?? m.effect).about).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 10)
     }
@@ -164,6 +172,9 @@ struct Panel: View {
                     SliderRow(label: "After", value: m.bind(\.stillDelay, "stillDelay"), range: 1...5, step: 0.5, text: String(format: "%.1f s", m.stillDelay))
                         .disabled(!m.clearWhenStill)
                 }
+            }
+            Row(label: "Starts below", help: Settings.field("startAngle")?.help) {
+                SliderControl(value: m.bind(\.startAngle, "startAngle"), range: 40...140, step: 1, text: "\(Int(m.startAngle.rounded()))°")
             }
             Row(label: "Softness", help: Settings.field("softness")?.help) {
                 SliderControl(value: m.bind(\.softness, "softness"), range: 0...1, step: 0.01, text: "\(Int((m.softness * 100).rounded()))%")
@@ -247,64 +258,52 @@ struct Panel: View {
     }
 }
 
-/// The lid in side view: the deck, the lid at its live angle, the band where the effect plays (below the start angle),
-/// and a handle on that band's edge to drag the start angle.
-struct Dial: View {
+/// The preview: a MacBook in three-quarter view whose lid closes as its screen plays the effect (the one under the
+/// pointer in the strip, or the chosen one), on your own wallpaper. It loops a fold; drag across it to move the lid. The
+/// dashed lid is where the effect starts.
+struct MacBookPreview: View {
     @ObservedObject var m: PanelModel
-    private let hinge = CGPoint(x: 56, y: 128), radius: CGFloat = 96, lidLength: CGFloat = 112
+    @ObservedObject var frames: PreviewFrames
+    @State private var scrub: Double?
 
-    private func point(_ deg: Double, _ r: CGFloat) -> CGPoint {
-        CGPoint(x: hinge.x + r * cos(deg * .pi / 180), y: hinge.y - r * sin(deg * .pi / 180))
+    /// The loop: open, down to 16°, a moment there, and back up, in 5.2 s.
+    static func loopAngle(_ t: Double) -> Double {
+        let x = (t.truncatingRemainder(dividingBy: 5.2)) / 5.2, span = PreviewFrames.top - PreviewFrames.bottom
+        func ease(_ v: Double) -> Double { v < 0.5 ? 2 * v * v : 1 - pow(-2 * v + 2, 2) / 2 }
+        if x < 0.12 { return PreviewFrames.top }
+        if x < 0.5 { return PreviewFrames.top - span * ease((x - 0.12) / 0.38) }
+        if x < 0.62 { return PreviewFrames.bottom }
+        return PreviewFrames.top - span * (1 - ease((x - 0.62) / 0.38))
     }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Canvas { c, _ in
-                var wedge = Path()
-                wedge.move(to: hinge)
-                wedge.addArc(center: hinge, radius: radius, startAngle: .degrees(0), endAngle: .degrees(-m.startAngle), clockwise: true)
-                wedge.closeSubpath()
-                c.fill(wedge, with: .linearGradient(Gradient(colors: [accent.opacity(0.05), accent.opacity(0.36)]), startPoint: hinge, endPoint: CGPoint(x: hinge.x + radius, y: hinge.y)))
-                var arc = Path()
-                arc.addArc(center: hinge, radius: radius, startAngle: .degrees(0), endAngle: .degrees(-m.startAngle), clockwise: true)
-                c.stroke(arc, with: .color(accent), style: StrokeStyle(lineWidth: 2, dash: [2, 5]))
-                c.fill(Path(roundedRect: CGRect(x: 40, y: 126, width: 200, height: 8), cornerRadius: 4), with: .color(.secondary.opacity(0.55)))
-                if let a = m.angle {
-                    var lid = Path()
-                    lid.move(to: hinge)
-                    lid.addLine(to: point(a, lidLength))
-                    c.stroke(lid, with: a < m.startAngle ? .color(accent) : .color(.primary.opacity(0.88)), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: m.pretend || !m.enabled)) { tl in
+            let a = scrub ?? (m.pretend || !m.enabled ? m.previewAngle : MacBookPreview.loopAngle(tl.date.timeIntervalSinceReferenceDate))
+            let i = PreviewFrames.index(a)
+            ZStack(alignment: .topTrailing) {
+                if let set = frames.frames[m.hover ?? m.effect] ?? frames.frames[m.effect] {
+                    Image(decorative: set[i], scale: 2).resizable().frame(width: 300, height: 190)
+                } else {
+                    ProgressView().controlSize(.small).frame(width: 300, height: 190)
                 }
-                c.fill(Path(ellipseIn: CGRect(x: hinge.x - 6, y: hinge.y - 6, width: 12, height: 12)), with: .color(Color(nsColor: .windowBackgroundColor)))
-                c.stroke(Path(ellipseIn: CGRect(x: hinge.x - 6, y: hinge.y - 6, width: 12, height: 12)), with: .color(accent.opacity(0.9)), lineWidth: 2)
-                let h = point(m.startAngle, radius)
-                c.fill(Path(ellipseIn: CGRect(x: h.x - 7, y: h.y - 7, width: 14, height: 14)), with: .color(.white))
-                c.stroke(Path(ellipseIn: CGRect(x: h.x - 7, y: h.y - 7, width: 14, height: 14)), with: .color(accent), lineWidth: 2)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("\(Int(PreviewFrames.angle(i).rounded()))°").font(.system(size: 26, weight: .light)).monospacedDigit()
+                    Text(m.sensor ? (m.angle.map { "Your lid \(Int($0.rounded()))°" } ?? "Lid") : "No lid sensor").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("Plays below \(Int(m.startAngle.rounded()))°").font(.system(size: 11)).foregroundStyle(accent).padding(.top, 3)
+                }
+                .padding(.trailing, 14).padding(.top, 2)
             }
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(m.angle.map { "\(Int($0.rounded()))°" } ?? "·").font(.system(size: 34, weight: .light)).monospacedDigit()
-                Text(m.sensor ? "Lid now" : "No lid sensor").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                Spacer().frame(height: 18)
-                Text("Plays below \(Int(m.startAngle.rounded()))°").font(.system(size: 11.5)).foregroundStyle(accent)
-            }
-            .frame(width: 252, alignment: .trailing)
-            .padding(.top, 18)
         }
-        .frame(width: 272, height: 150)
+        .frame(width: 300, height: 190)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-            let a = atan2(hinge.y - g.location.y, g.location.x - hinge.x) * 180 / .pi
-            let v = min(140, max(40, a.rounded()))
-            if v != m.startAngle { m.startAngle = v; m.set("startAngle", v) }
-        })
-        .help("Drag the handle to where the effect starts. It also waits for the lid to drop 3° from where it rested.")
+            let x = min(1, max(0, g.location.x / 300))
+            scrub = PreviewFrames.top - (PreviewFrames.top - PreviewFrames.bottom) * x
+        }.onEnded { _ in scrub = nil })
+        .onAppear { frames.want(m.effect) }
+        .help("Drag across the MacBook to close its lid. The dashed lid is where the effect starts.")
         .accessibilityElement()
-        .accessibilityLabel("Lid at \(m.angle.map { "\(Int($0)) degrees" } ?? "unknown"). Plays below \(Int(m.startAngle)) degrees.")
-        .accessibilityAdjustableAction { d in
-            let v = min(140, max(40, m.startAngle + (d == .increment ? 1 : -1)))
-            m.startAngle = v
-            m.set("startAngle", v)
-        }
+        .accessibilityLabel("Preview of \(m.effect.rawValue): a MacBook closing its lid. Plays below \(Int(m.startAngle)) degrees.")
     }
 }
 

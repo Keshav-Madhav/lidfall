@@ -49,8 +49,8 @@ And: Esc and ⌃⌥⌘L stop a fold; a Space change, the lock and closing the li
 
 ## 4. The panel and standalone (7 min)
 
-1. Open from Finder and Spotlight: the panel drops at the top right; the dial follows the lid live; drag the handle;
-   light and dark appearance; Esc and a click outside close it, and its process is gone (`pgrep -fl -- --panel`).
+1. Open from Finder and Spotlight: the panel drops at the top right; the MacBook preview loops the effect on your
+   wallpaper, a hover previews another, dragging moves its lid, "Your lid" follows the real lid; light and dark; Esc and a click outside close it, and its process is gone (`pgrep -fl -- --panel`).
 2. First run: with Lidfall's settings reset (`defaults delete app.lidfall`), Dusk plays before Screen Recording is
    allowed.
 3. Menu bar icon on, then off; Open at login on (System Settings ▸ General ▸ Login Items shows it), then off.

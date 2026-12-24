@@ -39,10 +39,11 @@ updates itself.
 
 ## Use
 
-Open Lidfall and its panel drops from the top of the screen: the lid in side view at its live angle, the band where
-the effect plays, and a handle to drag where it starts (90° unless you move it). Under that, the seven effects, then
-Clear when still, Softness and More. Lidfall needs no menu-bar icon; turn one on in More if you'd like the panel a
-click away. Opening the app again brings the panel back.
+Open Lidfall and its panel drops from the top of the screen. At its top a MacBook closes its lid while its screen
+plays the chosen effect on your own wallpaper: hover an effect to see it, drag across the MacBook to move the lid, and
+the dashed lid marks where the effect starts (90° unless you change Starts below). Then Clear when still, Softness and
+More. Lidfall needs no menu-bar icon; turn one on in More if you'd like the panel a click away. Opening the app again
+brings the panel back.
 
 | Effect | What it does |
 |---|---|

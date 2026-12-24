@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The `--panel` process: Lidfall's settings, opened by the agent (from Finder or Spotlight, its icon, or Tidewall's
@@ -24,11 +25,16 @@ final class PanelHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var size = CGSize(width: Panel.width, height: 440)
     private var anchor: CGRect?
     private var parentWatch: DispatchSourceProcess?
+    private var bag = Set<AnyCancellable>()
     /// For the checks: a window far outside every display, never ordered in, and no sensor.
     private let offscreen = UserDefaults.standard.bool(forKey: "offscreen")
 
     func applicationDidFinishLaunching(_ n: Notification) {
         model.thumbnails = Thumbnails.make()
+        // the preview's frames follow the start angle (drawn again a moment after it stops moving)
+        model.$startAngle.removeDuplicates().debounce(for: .milliseconds(250), scheduler: RunLoop.main)
+            .sink { [weak self] s in guard let self else { return }; self.model.frames.setStart(s, keep: [self.model.effect] + (self.model.hover.map { [$0] } ?? [])) }
+            .store(in: &bag)
         model.tidewallInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "app.tidewall") != nil
         model.onClose = { [weak self] in self?.close() }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(state(_:)), name: Addon.Name.panelState, object: nil,
