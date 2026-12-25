@@ -95,7 +95,7 @@ extension Check {
         scrub(id)
         defer { scrub(id) }
         let a = try Copy(["-addonID", id, "-testDraw", "YES", "-testPictures", screen ? "screen" : "synthetic", "-enabled", "YES", "-smoothness", hz,
-                          "-trace", "YES", "-effect", effect.rawValue, "-capture", mode.rawValue])
+                          "-trace", "YES", "-effect", effect.rawValue, "-capture", mode.rawValue, "-ignoreLid", "YES"])
         defer { a.quit() }
         guard a.wait(for: "[fold] armed", within: 8) else { return say(false, "the test copy arms") }
         wait(4)

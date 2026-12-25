@@ -30,7 +30,7 @@ extension Check {
         defer { scrub(id) }
         let context = gpuContext()
         let hz = args.contains("120") ? "Display" : "60"
-        let a = try Copy(["-addonID", id, "-testDraw", "YES", "-testPictures", screen ? "screen" : "synthetic", "-enabled", "YES", "-smoothness", hz])
+        let a = try Copy(["-addonID", id, "-testDraw", "YES", "-testPictures", screen ? "screen" : "synthetic", "-enabled", "YES", "-smoothness", hz, "-ignoreLid", "YES"])
         defer { a.quit() }
         guard a.wait(for: "[fold] armed", within: 8) else { return say(false, "the test copy arms") }
         wait(4)

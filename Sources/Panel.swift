@@ -38,6 +38,8 @@ final class PanelModel: ObservableObject {
     let preview = PreviewDriver()
     /// Shots: no messages, no sensor; the preview is a picture at this angle.
     var pretend = false
+    /// (shots) the preview drawn as following your lid
+    var shotFollowing = false
     var still: CGImage?
     var onClose: () -> Void = {}
     private var bag = Set<AnyCancellable>()
@@ -302,6 +304,7 @@ private struct EffectPage: View {
                 Stage(m: m)
                 EffectCard(m: m)
             }
+            .frame(height: Scene.pointSize.height)                   // (the card as tall as the preview, never taller)
             .padding(.top, 18)
             Text("All effects").font(.system(size: 15, weight: .semibold)).padding(.top, 24)
             Tiles(m: m).padding(.top, 10)
@@ -313,17 +316,17 @@ private struct EffectPage: View {
 /// One note at a time, the most useful first: no sensor, off, the permission, Tidewall now carrying the controls,
 /// Reduce Motion.
 private enum Banner {
-    struct Note { let icon, text: String; var button: String? = nil; var action: () -> Void = {} }
+    struct Note { let icon, text: String; var button: String? = nil; var prominent = true; var action: () -> Void = {} }
     static func note(_ m: PanelModel) -> Note? {
         if !m.sensor { return Note(icon: "exclamationmark.triangle", text: "This Mac has no lid angle sensor, so there’s nothing for Lidfall to follow. The preview still shows each effect.") }
-        if !m.enabled { return Note(icon: "power", text: "Lidfall is off. Nothing runs and nothing is captured.", button: "Turn On") { m.enabled = true; m.set("enabled", true) } }
+        if !m.enabled { return Note(icon: "power", text: "Lidfall is off. Your desktop stays put when you close the lid.") }   // (Turn On is in the sidebar: one button for it)
         if m.shownNeedsPermission {
             return Note(icon: "rectangle.dashed.badge.record",
-                        text: "\(m.effect.rawValue) bends a picture of your desktop, so it needs Screen Recording. The picture never leaves this Mac. Until you allow it, Dusk plays.")
+                        text: "\(m.effect.rawValue) needs Screen Recording. Until you allow it, Dusk plays.")
         }
         if m.governed && !m.governedNoteSeen {
             return Note(icon: "menubar.rectangle", text: "Lidfall’s controls are in Tidewall’s menu now. You can still change everything here.",
-                        button: "Got It") { m.governedNoteSeen = true; m.set("governedNoteSeen", true) }
+                        button: "OK", prominent: false) { m.governedNoteSeen = true; m.set("governedNoteSeen", true) }
         }
         if m.reduceMotion && m.effect != .dusk { return Note(icon: "figure.walk.motion", text: "Reduce Motion is on, so Lidfall plays Dusk whichever effect you pick.") }
         return nil
@@ -343,7 +346,10 @@ private struct BannerCard: View {
             Image(systemName: note.icon).font(.system(size: 15)).foregroundStyle(Look2.accent).frame(width: 22)
             Text(note.text).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            if let b = note.button { Button(b, action: note.action).buttonStyle(.borderedProminent).controlSize(.regular) }
+            if let b = note.button {
+                if note.prominent { Button(b, action: note.action).buttonStyle(.borderedProminent).controlSize(.regular) }
+                else { Button(b, action: note.action).buttonStyle(.bordered).controlSize(.regular) }   // (a dismissal isn't the page's main action)
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(minHeight: 44)
@@ -363,20 +369,21 @@ private struct Stage: View {
                 .accessibilityLabel("Preview of \(m.shown.rawValue): a MacBook closing its lid. Drag it up or down to move the lid.")
             // the dashed lid's label, at its top corner, as the camera puts it
             let at = Scene.startLabel(start: m.startAngle)
-            Text("\(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look2.accent)
-                .position(x: at.x - 16, y: at.y - 2)
+            Text("Plays below \(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look2.accent)
+                .fixedSize().frame(width: 140, alignment: .trailing)
+                .position(x: at.x - 76, y: at.y - 2)
             VStack(alignment: .leading) {
                 HStack(alignment: .top) {
                     Spacer()
                     VStack(alignment: .trailing, spacing: 0) {
                         Text("\(m.pretend ? Int(m.stillAngle) : driver.shownAngle)°").font(.system(size: 20, weight: .regular)).monospacedDigit()
-                        Text(driver.motion.following ? "your lid" : "preview").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(following ? "your lid" : "preview").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 HStack {
                     Spacer()
-                    Label(hint, systemImage: "hand.draw").font(.system(size: 11.5, weight: .medium))
+                    Label(hint, systemImage: following ? "laptopcomputer" : "hand.draw").font(.system(size: 11.5, weight: .medium))
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Capsule().fill(.thinMaterial))
                     Spacer()
@@ -389,9 +396,10 @@ private struct Stage: View {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
     }
+    private var following: Bool { m.pretend ? m.shotFollowing : driver.motion.following }
     private var hint: String {
+        if following { return "Following your lid" }
         if m.pretend { return "Drag the lid up or down" }
-        if driver.motion.following { return "Following your lid" }
         return driver.motion.holding ? "Let go and it plays on its own again" : "Drag the lid up or down"
     }
 }
@@ -411,56 +419,55 @@ private struct Chip: View {
 
 private struct EffectCard: View {
     @ObservedObject var m: PanelModel
-    /// What the card says about the shown effect, in one short line (the banner explains; this never repeats it).
-    private var state: (dot: Color, text: String) {
+    /// While the pointer is over another effect's tile the whole page shows that one: the preview plays it and the card
+    /// describes it (a card about the chosen effect beside a preview of another read as a contradiction to three critics).
+    private var previewing: Bool { m.hover != nil && m.hover != m.effect }
+    /// What the card says about the shown effect, in one short line. Nothing the banner or the sidebar already says.
+    private var state: (dot: Color, text: String)? {
         let e = m.effect
-        if let h = m.hover, h != m.effect { return (Look2.accent, "The preview shows \(h.rawValue). Click its tile to use it.") }
-        if !m.sensor { return (Color.secondary.opacity(0.6), "Chosen, but there’s no lid sensor") }
-        if !m.enabled { return (Color.secondary.opacity(0.6), "Chosen, but Lidfall is off") }
+        if previewing { return (Look2.accent, "Click its tile to use it") }
+        if !m.sensor || !m.enabled { return nil }
         if e.needsDesktop && !m.permitted { return (.orange, "Needs Screen Recording") }
         if m.reduceMotion && e != .dusk { return (.orange, "Dusk plays instead (Reduce Motion)") }
         return (.green, "In use")
     }
-    private var waiting: Bool { m.effect.needsDesktop && !m.permitted && m.sensor && m.enabled }
+    private var waiting: Bool { !previewing && m.effect.needsDesktop && !m.permitted && m.sensor && m.enabled }
     private var caption: String? {
-        if !m.sensor { return "Effects play on a MacBook with a lid sensor, so there’s nothing to try here." }
-        if !m.enabled { return "Turn Lidfall on to try it." }
-        if waiting { return nil }
+        if previewing || !m.sensor || !m.enabled { return nil }
+        if waiting { return "The picture never leaves this Mac." }
         return "Plays once on your screen. Press Esc to stop it."
     }
     var body: some View {
-        let e = m.effect
+        let e = m.shown
         VStack(alignment: .leading, spacing: 0) {
             Text(e.rawValue).font(.system(size: 22, weight: .bold))
             Text(e.about).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
-            HStack(spacing: 6) {
-                StateChip(dot: state.dot, text: state.text)
+            if let state {
+                StateChip(dot: state.dot, text: state.text).padding(.top, 14)
             }
-            .padding(.top, 14)
-            if !waiting {
+            if !waiting && m.sensor {
                 Label(e.needsDesktop ? "Uses Screen Recording" : "Needs no permission", systemImage: e.needsDesktop ? "rectangle.dashed.badge.record" : "checkmark.shield")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.top, 8)
             }
+            Spacer(minLength: 16)
             if waiting {
                 Button { allow() } label: {
                     Text("Allow Screen Recording…").font(.system(size: 13.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 30)
                 }
                 .buttonStyle(.borderedProminent)
-                .padding(.top, 20)
-                Button { m.act("try") } label: { Text("Try Dusk").foregroundStyle(.primary).frame(maxWidth: .infinity).frame(height: 24) }
-                    .buttonStyle(.bordered).tint(.secondary)
+                Button { m.act("try") } label: { Text("Try Dusk").frame(maxWidth: .infinity).frame(height: 24) }
+                    .buttonStyle(.bordered)
                     .padding(.top, 8)
-            } else if m.enabled && m.sensor {
+            } else if m.enabled && m.sensor && !previewing {
                 Button { m.act("try") } label: {
                     Text("Try It").font(.system(size: 13.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 30)
                 }
                 .buttonStyle(.borderedProminent)
-                .padding(.top, 20)
             }
-            if let caption { Text(caption).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, m.enabled && m.sensor ? 7 : 16) }
+            if let caption { Text(caption).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 7) }
         }
         .padding(18)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)   // (the preview's height, its button at the foot)
         .card()
     }
     private func allow() {
@@ -509,9 +516,6 @@ private struct Tile: View {
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(on ? Look2.accent : Color.primary.opacity(hover ? 0.16 : 0.08), lineWidth: on ? 2 : 1))
                 .brightness(hover && !on ? 0.06 : 0)
-                .shadow(color: .black.opacity(hover ? 0.22 : 0), radius: 8, y: 5)
-                .offset(y: hover ? -3 : 0)
-                .scaleEffect(hover ? 1.04 : 1)
                 HStack(spacing: 4) {
                     Text(e.rawValue).font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? Color.primary : Color.primary.opacity(0.72))
                     if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Look2.accent) }
@@ -541,7 +545,7 @@ private struct SettingsPage: View {
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 20) {
                     GroupBox2(title: "When it plays") {
-                        SliderRow(label: "Plays below", help: "The lid angle where the effect begins. A small nudge does nothing: the lid has to drop 3° first.",
+                        SliderRow(label: "Plays below", help: "The lid angle where the effect begins. Nudges under 3° do nothing.",
                                   value: m.bind(\.startAngle, "startAngle"), range: 40...140, step: 1, text: "\(Int(m.startAngle.rounded()))°")
                         RowX(label: "Clear when still", help: "Hold the lid still at any angle and your desktop comes back, so you can work at that angle.") {
                             Toggle("", isOn: m.bind(\.clearWhenStill, "clearWhenStill")).toggleStyle(.switch).labelsHidden().controlSize(.small)

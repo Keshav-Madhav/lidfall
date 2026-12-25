@@ -39,6 +39,9 @@ final class Agent: NSObject, NSApplicationDelegate {
     static let pretendPictures = testDraw && UserDefaults.standard.string(forKey: "testPictures") != "screen"
     let inert = (Addon.isTestCopy && !Agent.testDraw) || UserDefaults.standard.bool(forKey: "inert")
     static var now: Double { CACurrentMediaTime() }
+    /// (a test copy that plays its folds itself, --check folds and foldprobe: the real lid, wherever it is, never starts
+    /// one. With the lid resting at 87°, under the start angle, it started a second fold after every Try It.)
+    static let ignoreLid = Addon.isTestCopy && UserDefaults.standard.bool(forKey: "ignoreLid")
     static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || (Addon.isTestCopy && UserDefaults.standard.bool(forKey: "testReduceMotion")) }
     private var log: (String) -> Void { Addon.log }
 
@@ -193,6 +196,7 @@ final class Agent: NSObject, NSApplicationDelegate {
 
     private func reading(_ r: Reading) {
         guard trying == nil else { return }                     // (Try It drives the fold meanwhile)
+        if Agent.ignoreLid { return }
         feed(r)
     }
 

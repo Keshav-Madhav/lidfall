@@ -23,8 +23,8 @@ extension Check {
     struct Shot { let name, note: String; var angle = 104.0; let set: (PanelModel) -> Void }
     static let windowShots: [Shot] = [
         Shot(name: "effect", note: "Effect page: Ghost, the preview lid at 70°, plays below 90°, no Tidewall", angle: 70) { _ in },
-        Shot(name: "folding", note: "Fold chosen, the preview mid-fold at 52°", angle: 52) { $0.effect = .fold },
-        Shot(name: "hover", note: "The pointer over Drain's tile: the preview plays Drain; the card stays on Card, the chosen one", angle: 64) { $0.effect = .card; $0.hover = .drain },
+        Shot(name: "folding", note: "Fold chosen, the preview following your lid at 52°", angle: 52) { $0.effect = .fold; $0.shotFollowing = true; $0.angle = 52 },
+        Shot(name: "hover", note: "The pointer over Drain's tile while Card is chosen: the preview and the card show Drain", angle: 64) { $0.effect = .card; $0.hover = .drain },
         Shot(name: "permission", note: "Before Screen Recording is allowed: Dusk plays meanwhile", angle: 70) { $0.permitted = false },
         Shot(name: "off", note: "Switched off", angle: 78) { $0.enabled = false },
         Shot(name: "nosensor", note: "A Mac without a lid sensor", angle: 60) { $0.sensor = false; $0.angle = nil },

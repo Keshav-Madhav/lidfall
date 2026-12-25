@@ -1,3 +1,20 @@
+# Live session 3 (about 2 minutes, only the lid)
+
+The fold's memory and CPU were cut and Ghost is new (see the CHANGELOG). Off screen, `--check folds` measures the peak
+at 150 MB with the GPU context (223 before). What only the lid can show is the real number, with real capture, on
+screen, at 120 Hz. The installed development build is started fresh first (`./build.sh install`, then its window
+closed), so the agent's lifetime peak is this session's.
+
+1. Start `tools/measure-folds.sh 60 live-3` (60 s).
+2. Fold the lid with Ghost (the default), live: slowly down to about 30° and back; fast down and back; down, a pause
+   halfway for 3 s, then on down and back; a small nudge; then two fast folds one straight after the other.
+3. It prints the agent's CPU (mean and peak) beside WindowServer's and replayd's, the agent's lifetime peak footprint
+   (vmmap) and each fold's line from ~/Library/Logs/Lidfall.log. Gates: the peak under about 160 MB (live session 2:
+   287), the agent's CPU peak below session 2's 16.7% (off screen at 120 Hz a fold now averages about 8%), GPU p90
+   under 1 ms (the worst frame is other GPU work landing in ours).
+
+---
+
 # Live session 2 (about 10 minutes, only the lid)
 
 Everything else is proven without hands now: `tools/test.sh` (folds drawn off screen with real numbers, the window in
