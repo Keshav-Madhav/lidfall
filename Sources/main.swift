@@ -5,7 +5,7 @@ let arguments = CommandLine.arguments
 if arguments.contains("--check") { exit(Check.run(Array(arguments.dropFirst()))) }
 if arguments.contains("--gpu-context") { exit(Check.printGPUContext()) }
 if arguments.contains("--update") { exit(Update.runChild(manual: arguments.contains("manual"))) }
-if arguments.contains("--warm") { exit((try? Renderer()) != nil ? 0 : 1) }
+if arguments.contains("--warm") { exit((try? Renderer()).map { $0.prepareAll(); return 0 } ?? 1) }
 if arguments.contains("--panel") { PanelApp.run() }
 if arguments.contains("--bare") {               // (--check resident: this binary as an empty AppKit app, the floor to measure against)
     NSApplication.shared.setActivationPolicy(.accessory)

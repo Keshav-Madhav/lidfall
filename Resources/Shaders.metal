@@ -198,7 +198,7 @@ fragment float4 fold(ARGS) {
             float3 c;
             if (dot(n, e) > 0) c = desk(src, chain, m, u.blur, u) * mix(1.0, 0.12 + 0.88 * pow(max(cos(phi), 0.0), 1.4), u.shadow);
             else {                                                    // the back of the page: paper, the print faint through it
-                float l = dot(chain.sample(lin, m, level(max(0.0, u.levels - 3))).rgb, float3(0.3, 0.59, 0.11));
+                float l = dot(chain.sample(lin, m, level(max(0.0, u.levels - 1))).rgb, float3(0.3, 0.59, 0.11));
                 c = (float3(0.22, 0.23, 0.27) + l * 0.06) * (0.3 + 0.7 * max(0.0, -cos(phi))) * mix(0.75, 1.15, h / 0.5);   // paper, lit along its length
             }
             c += 0.08 * sin(phi) * exp(-h / 0.025);                   // a soft roundness along the crease, not a line

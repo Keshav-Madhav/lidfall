@@ -39,6 +39,7 @@ final class Agent: NSObject, NSApplicationDelegate {
     static let pretendPictures = testDraw && UserDefaults.standard.string(forKey: "testPictures") != "screen"
     let inert = (Addon.isTestCopy && !Agent.testDraw) || UserDefaults.standard.bool(forKey: "inert")
     static var now: Double { CACurrentMediaTime() }
+    static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || (Addon.isTestCopy && UserDefaults.standard.bool(forKey: "testReduceMotion")) }
     private var log: (String) -> Void { Addon.log }
 
     // MARK: launch
@@ -226,7 +227,12 @@ final class Agent: NSObject, NSApplicationDelegate {
         cool?.invalidate()
         cool = nil
         if inert { return }
-        if renderer == nil { renderer = try? Renderer() }
+        if renderer == nil {
+            let c = Trace.cpu
+            renderer = try? Renderer()
+            if Trace.on { log(String(format: "[trace] warm: Metal made in %.1f ms of CPU", (Trace.cpu - c) * 1000)) }
+        }
+        renderer?.prepare(Agent.reduceMotion ? .dusk : settings.effect)
         if settings.effect.needsDesktop, BuiltIn.permitted, let id = BuiltIn.displayID, display == nil || Agent.now - display!.at > 30 {
             Capture.display(id) { [weak self] d, _ in if let d { self?.display = (id, d, Agent.now) } }
         }
@@ -242,6 +248,7 @@ final class Agent: NSObject, NSApplicationDelegate {
             self.stopStream()
             malloc_zone_pressure_relief(nil, 0)
             self.log("[fold] resting: Metal released")
+            Trace.mark("Metal released")
         }
         t.tolerance = 1
         RunLoop.main.add(t, forMode: .common)
@@ -284,6 +291,7 @@ final class Agent: NSObject, NSApplicationDelegate {
     private func begin() {
         cool?.invalidate()
         triggerAt = Agent.now
+        Trace.start("fold begins\(renderer == nil ? " (no Metal yet)" : "")")
         log(String(format: "[fold] begins at %.0f°, from %.0f°", fold.angle ?? 0, fold.reference))
         if inert { return fold.ready(at: Agent.now) }
         guard let id = BuiltIn.displayID, let screen = NSScreen.screens.first(where: { $0.displayID == id }) else {
@@ -291,10 +299,11 @@ final class Agent: NSObject, NSApplicationDelegate {
             return fold.stop(at: Agent.now)
         }
         var effect = settings.effect
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || (Addon.isTestCopy && UserDefaults.standard.bool(forKey: "testReduceMotion")) { effect = .dusk }
+        if Agent.reduceMotion { effect = .dusk }
         if effect.needsDesktop && !BuiltIn.permitted && !Agent.pretendPictures { effect = .dusk }   // no Screen Recording yet: Dusk needs none
         guard let r = renderer ?? (try? Renderer()) else { return fold.stop(at: Agent.now) }
         renderer = r
+        Trace.mark("renderer ready")
         let native = BuiltIn.pixels(id), rate = Pace.rate(screen, matchDisplay: settings.matchDisplay)
         fold.rules.visible = 0.25 / Double(native.height)
         if !Addon.isTestCopy || UserDefaults.standard.bool(forKey: "testKeys") {
@@ -325,12 +334,16 @@ final class Agent: NSObject, NSApplicationDelegate {
         let live = settings.capture == .live
         func up(_ sample: CMSampleBuffer?) {
             guard fold.phase == .starting else { return }
+            Trace.mark("still came")
             guard let sample, let pic = Picture(sample, renderer: r), let s = open(effect, pic.colorSpace) else { return dusk() }
+            Trace.mark("overlay made")
             s.setStill(pic)
             s.orderIn()
+            Trace.mark("overlay ordered in")
             fold.ready(at: Agent.now)
             s.wake()
             if live { stream(id, native: native, fps: min(rate, 60)) }
+            Trace.mark("stream asked for")
         }
         if Agent.pretendPictures { return up(PretendCapture.still(native: native)) }
         withDisplay(id) { d in
@@ -357,6 +370,7 @@ final class Agent: NSObject, NSApplicationDelegate {
             return
         }
         Capture.display(id) { d, content in
+            Trace.mark("stream: shareable content came")
             guard self.show != nil, self.fold.phase == .showing else { return }
             guard let d, let content else { return self.log("[capture] no display: the still stays") }
             let me = content.applications.first { $0.processID == getpid() }
@@ -364,7 +378,10 @@ final class Agent: NSObject, NSApplicationDelegate {
             let c = Capture(display: d, native: native)
             c.onFrame = { sample in self.frame(sample) }          // (the agent lives as long as the process)
             self.capture = c
-            c.start(excluding: me, windows: mine, scale: 0.5, fps: fps) { error in if let error { self.log("[capture] the stream didn't start: \(error)") } }
+            c.start(excluding: me, windows: mine, scale: 0.5, fps: fps) { error in
+                Trace.mark("stream started")
+                if let error { self.log("[capture] the stream didn't start: \(error)") }
+            }
         }
     }
 
@@ -389,6 +406,7 @@ final class Agent: NSObject, NSApplicationDelegate {
 
     private func frame(_ sample: CMSampleBuffer) {
         guard let s = show, let r = renderer, let pic = Picture(sample, renderer: r) else { return }
+        if lastPicture == nil { Trace.mark("first live frame") }
         lastPicture = pic
         s.setLive(pic)
     }
@@ -398,8 +416,11 @@ final class Agent: NSObject, NSApplicationDelegate {
         stopWatching()
         if let s = show {
             record(s)
+            Trace.summary()
+            if Trace.on { log("[trace] " + s.gpuTrace.replacingOccurrences(of: "\n", with: "\n[trace] ")) }
             s.close()
             show = nil
+            Trace.mark("overlay closed")
         }
         log("[fold] ends\(failOpen ? " (let go)" : "")")
         // the stream stops a moment after the lid rests (it rested as the clear began), or at once if let go
@@ -461,9 +482,12 @@ final class Agent: NSObject, NSApplicationDelegate {
     private func record(_ s: Show) {
         let gpu = s.stats.gpu.sorted()
         let first = s.stats.firstFrameAt.map { String(format: "%.0f ms", ($0 - triggerAt) * 1000) } ?? "none"
-        lastFold = String(format: "%@, %@, %d Hz: first frame %@ after the fold began, %d frames, %d pictures, GPU %.2f ms median, %.2f ms worst, %.1f s",
+        // (the worst frame is nearly always another app's or WindowServer's GPU work landing inside ours: it falls on
+        // ordinary frames at random, 5 to 15 ms, while the same kind of frame takes about 0.1 ms; the 90th percentile
+        // says more about our own cost)
+        lastFold = String(format: "%@, %@, %d Hz: first frame %@ after the fold began, %d frames, %d pictures, GPU %.2f ms median, %.2f ms p90, %.2f ms worst, %.1f s",
                           s.effect.rawValue, s.effect.needsDesktop ? settings.capture.rawValue.lowercased() : "no picture", s.rate, first, s.stats.frames,
-                          s.stats.pictures, gpu.isEmpty ? 0 : gpu[gpu.count / 2], gpu.last ?? 0, Agent.now - s.began)
+                          s.stats.pictures, gpu.isEmpty ? 0 : gpu[gpu.count / 2], gpu.isEmpty ? 0 : gpu[gpu.count * 9 / 10], gpu.last ?? 0, Agent.now - s.began)
         log("[fold] " + lastFold)
         if Addon.isTestCopy { log(String(format: "[fold] memory: peak %.0f MB footprint, %.0f MB of it graphics; %d drawables, %@ px wide", s.stats.peak, s.stats.peakGraphics, s.stats.drawables.count,
                                          s.stats.widths.sorted().map(String.init).joined(separator: " and "))) }

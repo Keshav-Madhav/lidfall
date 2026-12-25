@@ -46,12 +46,24 @@ final class Show: NSObject {
     private var usingLive = false
     private var chain: MTLTexture?
     private var chainFor = 0
+    /// The still has been let go and the chain's first level (the same picture at half size) is drawn instead.
+    private var chainIsPicture = false
     private var shownFirst = false
     /// Frames the GPU hasn't finished, and their GPU times: written on Metal's completion thread, read on the main one
     /// (a lock, not a hop to the main queue: that was a second main-thread wake-up every frame).
     private let gpuLock = NSLock()
     private var inFlight = 0
     private var gpuTimes: [Double] = []
+    /// (-trace YES) each frame's GPU time, and what it drew
+    private var traceGPU: [(Int, Double, String)] = []
+    var gpuTrace: String {
+        gpuLock.lock()
+        defer { gpuLock.unlock() }
+        let first = traceGPU.prefix(6).map { String(format: "#%d %.2f ms (%@)", $0.0, $0.1, $0.2) }.joined(separator: ", ")
+        let worst = traceGPU.sorted { $0.1 > $1.1 }.prefix(6).map { String(format: "#%d %.2f ms (%@)", $0.0, $0.1, $0.2) }.joined(separator: ", ")
+        let chained = traceGPU.filter { $0.2.contains("chain") }.map(\.1), plain = traceGPU.filter { !$0.2.contains("chain") }.map(\.1)
+        return "GPU first: \(first)\nGPU worst: \(worst)\n" + String(format: "GPU median: %.3f ms with the chain rebuilt (%d), %.3f ms without (%d)", Check.median(chained), chained.count, Check.median(plain), plain.count)
+    }
     /// The fold at a moment (Fold.visual), and the look.
     var visual: (Double) -> Visual = { _ in Visual() }
     var look = Look.current
@@ -150,8 +162,10 @@ final class Show: NSObject {
     }
 
     @objc private func tick(_ dl: CADisplayLink) {
+        let c0 = Trace.on ? Trace.threadCPU : 0
+        defer { if Trace.on { Trace.frame(Trace.threadCPU - c0) } }
         let now = CACurrentMediaTime()
-        guard !effect.needsDesktop || still != nil || live != nil else { return }
+        guard !effect.needsDesktop || still != nil || live != nil || chainIsPicture else { return }
         // the first frame is the desktop exactly (progress 0), so the window's arrival can't be seen
         var v = shownFirst ? visual(now) : Visual(rest: visual(now).rest)
         if !shownFirst { v.coverage = 1; v.moving = true }
@@ -167,22 +181,31 @@ final class Show: NSObject {
                 else if usingLive && blur < 0.8 && v.progress < 0.05 && still != nil { usingLive = false }
             }
             let half = size.width < native.width
-            let wantHalf = half ? !(blur < 1 && v.progress < 0.05) : (blur >= 3 || v.progress >= 0.15)
-            if wantHalf != half { size = wantHalf ? CGSize(width: native.width / 2, height: native.height / 2) : native }
+            var wantHalf = half ? !(blur < 1 && v.progress < 0.05) : (blur >= 3 || v.progress >= 0.15)
+            // (with the still let go, the picture itself is half size, live or the chain's first level: full-size
+            // drawables would add 47 MB and nothing to see, as the clear did until 2026-12-25)
+            if still == nil && (live != nil || chainIsPicture) { wantHalf = true }
+            if wantHalf != half {
+                size = wantHalf ? CGSize(width: native.width / 2, height: native.height / 2) : native
+                Trace.mark("drawn at \(Int(size.width)) px now")
+            }
             if wantHalf && usingLive { still = nil }  // (live, and soft: the full-size still has nothing left to give)
         }
         // (AppKit sets the layer's drawable size from its bounds when the window comes in: say it again)
         if layer.drawableSize != size { layer.drawableSize = size }
         guard let drawable = layer.nextDrawable(), let b = renderer.queue.makeCommandBuffer() else { return }
         let picture = usingLive || still == nil ? live : still
-        let src = picture?.texture
-        let u = Uniforms.make(v, look: look, size: size, src: picture?.size, levels: chain?.mipmapLevelCount ?? 1)
+        var src = picture?.texture, srcSize = picture?.size
+        if src == nil, chainIsPicture, let chain { (src, srcSize) = (chain, CGSize(width: chain.width, height: chain.height)) }
+        let u = Uniforms.make(v, look: look, size: size, src: srcSize, levels: chain?.mipmapLevelCount ?? 1)
         // the blur chain: built on the GPU from each new picture, once something isn't exact (never on the CPU); made
         // once per fold at half the display's size, whatever size the picture is
-        if let src, u.exact == 0, chainFor != picture?.serial {
-            if chain == nil { chain = renderer.makeChain(width: Int(native.width), height: Int(native.height)) }
-            if let chain { renderer.buildChain(from: src, into: chain, b) }
-            chainFor = picture?.serial ?? 0
+        var builtChain = false
+        if let picture, u.exact == 0, chainFor != picture.serial {
+            builtChain = true
+            if chain == nil { chain = renderer.foldChain(width: Int(native.width), height: Int(native.height)); Trace.mark("blur chain ready") }
+            if let chain { renderer.buildChain(from: picture.texture, into: chain, b) }
+            chainFor = picture.serial
         }
         var u2 = u
         u2.levels = Float(chain?.mipmapLevelCount ?? 1)
@@ -193,6 +216,7 @@ final class Show: NSObject {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.window.alphaValue = 1
+                    Trace.mark("first frame on the glass")
                     self._stats.firstFrameAt = CACurrentMediaTime()
                     self.onFirstFrame()
                 }
@@ -202,9 +226,12 @@ final class Show: NSObject {
         gpuLock.lock()
         inFlight += 1
         gpuLock.unlock()
+        let what = Trace.on ? "\(Int(size.width)) px\(builtChain ? ", chain" : "")" : ""
+        let index = _stats.frames
         b.addCompletedHandler { [weak self] cb in
             guard let self else { return }
             let ms = (cb.gpuEndTime - cb.gpuStartTime) * 1000
+            if Trace.on { self.gpuLock.lock(); self.traceGPU.append((index, ms, what)); self.gpuLock.unlock() }
             self.gpuLock.lock()
             self.inFlight -= 1
             if self.gpuTimes.count < 4000 { self.gpuTimes.append(ms) }
@@ -212,6 +239,15 @@ final class Show: NSObject {
         }
         b.commit()
         _stats.frames += 1
+        // A still, drawn at half size once soft: the chain's first level is that very picture at the size drawn, so the
+        // full-size still (24 MB) goes and the chain stands in for it until the overlay closes. (Live does the same with
+        // its own half-size frames.)
+        if effect.needsDesktop, live == nil, let s = still, size.width < native.width, chain != nil, chainFor == s.serial {
+            still = nil
+            chainIsPicture = true
+            renderer.flush()
+            Trace.mark("the still let go: the chain stands in")
+        }
         if Addon.isTestCopy { measure(drawable) }
         if shownFirst && _stats.firstFrameAt != nil { window.alphaValue = v.coverage }
         shownFirst = true
