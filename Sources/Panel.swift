@@ -170,6 +170,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: PanelHost.size.width, height: PanelHost.size.height)
+        .ignoresSafeArea()                                      // (the page lays out its own title-bar room)
         .tint(Look2.accentFill)
     }
 }

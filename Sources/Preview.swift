@@ -136,6 +136,7 @@ final class PreviewDriver: ObservableObject {
             let s = r.flatMap { r in Wallpaper.desktop(640, 416).flatMap { try? Scene(renderer: r, size: size, desktop: $0) } }
             DispatchQueue.main.async {
                 guard let self else { return }
+                Addon.log(s != nil ? "[preview] scene ready" : "[preview] the scene couldn't be made (renderer \(r != nil ? "made" : "missing"))")
                 self.making = false
                 (self.renderer, self.scene) = (r, s)
                 self.ready = s != nil
@@ -198,6 +199,7 @@ final class PreviewView: NSView {
         (fade.fromValue, fade.toValue, fade.duration) = (0, 1, 0.3)
         metal.add(fade, forKey: "in")
         metal.opacity = 1
+        driver.tick(metal, now: CACurrentMediaTime())          // (one frame now, seen or not: never an empty stage)
         startLink()
     }
 

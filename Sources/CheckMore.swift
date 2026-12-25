@@ -278,9 +278,13 @@ extension Check {
             p.close()
             return n
         }
-        let fast = count(LidSensor.fastest, for: 2), rest = count(0.25, for: 2)
+        // (the pace is the sensor's, shared: a running Lidfall asks for its own again when it sees reports come slower
+        // than it asked, so with one running only the fastest pace can be checked)
+        let agentRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "app.lidfall").isEmpty
+        let fast = count(LidSensor.fastest, for: 2)
         say(fast >= 17 && fast <= 22, "asked for 100 ms, the sensor pushes \(fast) reports in 2 s by itself (no polling)")
-        say(rest >= 7 && rest <= 9, "asked for 250 ms, \(rest) in 2 s")
+        if agentRunning { print("SKIP  asked for 250 ms: Lidfall itself is running and keeps its own pace on the shared sensor") }
+        else { let rest = count(0.25, for: 2); say(rest >= 7 && rest <= 9, "asked for 250 ms, \(rest) in 2 s") }
         let p = LidSensor(passive: true)
         var n = 0
         p.onReading = { _ in n += 1 }

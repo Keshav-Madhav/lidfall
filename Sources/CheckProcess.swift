@@ -56,8 +56,10 @@ extension Check {
         bare.terminate()
         note(String(format: "floor: this binary as an empty AppKit app, %.1f MB", floor))
         guard LidSensor.present() else { return print("SKIP  armed: this Mac has no lid sensor") }
-        // (it sets the sensor's pace as the real agent does, so the cost measured is the real one)
-        let a = try Copy(["-addonID", id, "-enabled", "YES", "-coolAfter", "2", "-sensorWrites", "YES"])
+        // (it sets the sensor's pace as the real agent does, so the cost measured is the real one; with the real Lidfall
+        // running, that one sets the pace for both, and two setters would only fight over the shared sensor)
+        let agentRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "app.lidfall").isEmpty
+        let a = try Copy(["-addonID", id, "-enabled", "YES", "-coolAfter", "2"] + (agentRunning ? [] : ["-sensorWrites", "YES"]))
         defer { a.quit() }
         say(a.wait(for: "[fold] armed", within: 6), "armed: the sensor opens and the machine waits")
         wait(6)
@@ -80,7 +82,7 @@ extension Check {
         wait(3)
         if let after = measure(a.pid, over: 10) {
             say(after.mb <= 15.5, String(format: "3 s after letting go: %.1f MB (gate 15.5 MB; the driver frees memory late)", after.mb))
-            say(after.core <= 0.05, String(format: "…and back to %.4f%% of a core", after.core))
+            say(after.core <= 0.05 * max(1, 0.25 / pace), String(format: "…and back to %.4f%% of a core (the same gate as armed, scaled to the pace)", after.core))
         }
     }
 
