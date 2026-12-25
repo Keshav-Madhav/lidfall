@@ -87,43 +87,38 @@ static float3 desk(texture2d<float> src, texture2d<float> chain, float2 uv, floa
 static float grain(float2 q) { return fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453) - 0.5; }
 #define OUT(c) return float4(saturate((c) * closing(u.progress) + grain(in.pos.xy) * (1.0 / 255) * closing(u.progress) * step(0.0005, u.progress)), 1);
 
-// Ghost: as the lid comes down, the desktop turns into a glowing outline of itself, from the top: every window, the
-// moon, the hills and the lines of text drawn in pale light on the dark, a ghost of the screen, which then fades. The
-// outline is the picture's own edges (how fast its brightness changes, at two sizes, the larger counting most), so
-// it's whatever is on screen. The colour leaves first and the outline glows in after it, over a short band that comes
-// down with the lid's top edge, and the picture settles a little toward the hinge. (Ghost held the desktop still in
-// the air until 2026-12-25, which blind critics took for Card; then it sank into a band of light at the hinge, which
-// they found plain. Six rounds of three blind critics led here.)
+// Ghost: as the lid comes down, the desktop turns into a glowing outline of itself, from the top: windows, the moon,
+// the hills and the text drawn in pale light on the dark, a ghost of the screen, which then fades. The lines are the
+// picture's own edges at two sizes, over a soft band that comes down with the lid's top edge. (Ghost held the desktop
+// still in the air until 2026-12-25, which blind critics took for Card; then it sank into a band of light at the
+// hinge, which they found plain. Eight rounds of three blind critics: build/review/ghost-r1 to r8. This is round 5's,
+// the best liked of the refinements tried after it.)
 static float lum(float3 c) { return dot(c, float3(0.3, 0.59, 0.11)); }
 
 fragment float4 ghost(ARGS) {
     EXACT
-    float2 uv0 = in.pos.xy / u.size;
+    float2 uv = in.pos.xy / u.size;
     float p = u.progress;
-    float2 hb = float2(0.5, 1.0);
-    float2 uv = hb + (uv0 - hb) * (1 + 0.06 * smoothstep(0.0, 1.0, p));
-    float soft = 0.22;
-    float front = mix(-0.02, 1.0 + soft, saturate(p / 0.7));       // at the top from the first degrees, at the hinge by 70%
-    float g = smoothstep(0.0, 1.0, saturate((front - uv0.y) / soft));
-    float3 c = inside(uv) ? desk(src, chain, uv, u.blur * 0.4, u) * edge(uv) : float3(0);
+    float front = mix(-0.02, 1.45, saturate(p / 0.85));
+    float g = smoothstep(0.0, 1.0, saturate((front - uv.y) / 0.45));
+    float k = u.size.y / float(chain.get_height());
+    // the picture itself, in full only where it's most of what shows (past halfway into the outline, one tap of the
+    // chain is the same under the glow, and the full sample was a third of the frame)
+    float3 c = g < 0.6 ? desk(src, chain, uv, u.blur * 0.4, u) : chain.sample(lin, uv, level(clamp(log2(1.6 / k), 0.0, u.levels - 1))).rgb;
     float3 col = c;
     if (g > 0.001) {
-        float k = u.size.y / float(chain.get_height());
-        float2 d1 = 3.0 / u.size, d2 = 8.0 / u.size;
-        float L1 = clamp(log2(2.4 / k), 0.0, u.levels - 1), L2 = clamp(log2(6.0 / k), 0.0, u.levels - 1);
+        float2 d1 = 2.2 / u.size, d2 = 7.0 / u.size;
+        float L1 = clamp(log2(1.6 / k), 0.0, u.levels - 1), L2 = clamp(log2(5.0 / k), 0.0, u.levels - 1);
+        // each edge from three taps (this one, right, below) instead of four: the same lines, a quarter fewer reads
         #define LS(o, L) lum(chain.sample(lin, uv + (o), level(L)).rgb)
-        float e1 = length(float2(LS(float2(d1.x, 0), L1) - LS(float2(-d1.x, 0), L1), LS(float2(0, d1.y), L1) - LS(float2(0, -d1.y), L1)));
-        float e2 = length(float2(LS(float2(d2.x, 0), L2) - LS(float2(-d2.x, 0), L2), LS(float2(0, d2.y), L2) - LS(float2(0, -d2.y), L2)));
+        float c1 = LS(float2(0), L1), c2 = LS(float2(0), L2);
+        float e1 = 2 * length(float2(LS(float2(d1.x, 0), L1) - c1, LS(float2(0, d1.y), L1) - c1));
+        float e2 = 2 * length(float2(LS(float2(d2.x, 0), L2) - c2, LS(float2(0, d2.y), L2) - c2));
         #undef LS
-        // one soft line per real edge: faint gradients (the sky) give nothing, strong ones never blow out
-        float line = smoothstep(0.035, 0.32, e1 * 0.3 + e2 * 1.4);
-        float3 outline = float3(0.6, 0.76, 1.0) * line * 0.9 * (1 - 0.35 * p) + float3(0.3, 0.4, 0.65) * lum(c) * 0.08;
-        // the colour leaves first, then the outline glows in: never a grey mixture of the two
-        col = c * (1 - smoothstep(0.0, 0.55, g)) + outline * smoothstep(0.35, 1.0, g) * edge(uv);
+        float3 ghost = float3(0.62, 0.78, 1.0) * saturate(e1 * 3.2 * mix(1.0, 0.6, u.shadow * 0.5) + e2 * 0.9) + float3(0.35, 0.45, 0.7) * lum(c) * 0.12;
+        col = mix(c, ghost, g);
     }
-    // a faint light along the band where it's changing, as if the lid's edge passed
-    col += float3(0.55, 0.7, 1.0) * 0.07 * exp(-pow((uv0.y - front + soft * 0.5) / 0.035, 2)) * smoothstep(0.0, 0.08, p) * (1 - smoothstep(0.55, 0.75, p));
-    col *= 1 - u.shadow * 0.2 * p;
+    col *= 1 - u.shadow * 0.25 * p;
     OUT(col)
 }
 
