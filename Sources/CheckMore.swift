@@ -478,8 +478,8 @@ extension Check {
         let v = values(first)
         say(Set(v.keys) == keys, "values name exactly the manifest's keys (\(v.count))")
         say(v.values.allSatisfy { PropertyListSerialization.propertyList($0, isValidFor: .binary) }, "every value is a property-list value")
-        say(v["enabled"] as? Bool == true && v["effect"] as? String == "Ghost" && v["startAngle"] as? Double == 90 && v["capture"] as? String == "Live",
-            "the defaults: on, Ghost, 90°, live desktop")
+        say(v["enabled"] as? Bool == true && v["effect"] as? String == "Card" && v["startAngle"] as? Double == 90 && v["capture"] as? String == "Live",
+            "the defaults: on, Card, 90°, live desktop")
         say(app.wait(for: "[icon] shown", within: 3), "its own icon shows (Menu bar icon on, no Tidewall); a test copy only says so")
 
         var tidewall = try sleeper()

@@ -115,7 +115,7 @@ final class PreviewDriver: ObservableObject {
     /// What the readout shows (whole degrees: it changes a few times a second, not 60).
     @Published private(set) var shownAngle = Int(LidMotion.top)
     @Published private(set) var ready = false
-    var effect = Effect.ghost { didSet { dirty = true } }
+    var effect = Effect.card { didSet { dirty = true } }
     var start = 90.0 { didSet { dirty = true } }
     var look = Look() { didSet { dirty = true } }
     private(set) var scene: Scene?

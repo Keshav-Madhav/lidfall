@@ -6,7 +6,7 @@ screen, at 120 Hz. The installed development build is started fresh first (`./bu
 closed), so the agent's lifetime peak is this session's.
 
 1. Start `tools/measure-folds.sh 60 live-3` (60 s).
-2. Fold the lid with Ghost (the default), live: slowly down to about 30° and back; fast down and back; down, a pause
+2. Fold the lid with Ghost (the command sets it, and Card, the default, back after), live: slowly down to about 30° and back; fast down and back; down, a pause
    halfway for 3 s, then on down and back; a small nudge; then two fast folds one straight after the other.
 3. It prints the agent's CPU (mean and peak) beside WindowServer's and replayd's, the agent's lifetime peak footprint
    (vmmap) and each fold's line from ~/Library/Logs/Lidfall.log. Gates: the peak under about 160 MB (live session 2:

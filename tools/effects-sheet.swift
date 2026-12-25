@@ -1,8 +1,8 @@
 // Composes docs/effects.jpg (the README picture) from the site tiles that `Lidfall --check tiles site/img` draws:
 // four across, three centred below, a label under each.   swift tools/effects-sheet.swift site/img docs/effects.jpg
-// compose docs/effects.jpg from site/img/<effect>.jpg: four across, three centred below, a label under each
+import AppKit
 let dir = CommandLine.arguments[1], out = CommandLine.arguments[2]
-let names = ["Ghost", "Hinge", "Card", "Roll", "Fold", "Drain", "Dusk"]
+let names = ["Card", "Ghost", "Hinge", "Roll", "Fold", "Drain", "Dusk"]
 let W = 4940, H = 1780, gap = 40, tw = (W - 5 * gap) / 4, th = tw * 780 / 1200, lab = 70
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!

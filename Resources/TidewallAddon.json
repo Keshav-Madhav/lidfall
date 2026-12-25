@@ -60,11 +60,11 @@
           "type": "choice",
           "label": "Effect",
           "help": "Dusk needs no permission. The others bend a picture of your desktop, so they need Screen Recording.",
-          "default": "Ghost",
+          "default": "Card",
           "options": [
+            "Card",
             "Ghost",
             "Hinge",
-            "Card",
             "Roll",
             "Fold",
             "Drain",

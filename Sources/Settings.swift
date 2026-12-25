@@ -3,7 +3,7 @@ import Foundation
 /// The effects. Six bend a picture of the desktop and need Screen Recording; Dusk draws over the real desktop through
 /// a transparent window and needs nothing.
 enum Effect: String, CaseIterable, Identifiable {
-    case ghost = "Ghost", hinge = "Hinge", card = "Card", roll = "Roll", fold = "Fold", drain = "Drain", dusk = "Dusk"
+    case card = "Card", ghost = "Ghost", hinge = "Hinge", roll = "Roll", fold = "Fold", drain = "Drain", dusk = "Dusk"   // (Card, the default, first)
     var id: String { rawValue }
     /// Its fragment function in Shaders.metal.
     var function: String { rawValue.lowercased() }
@@ -46,7 +46,7 @@ final class Settings: NSObject {
     let store = Settings.scratch.flatMap { UserDefaults(suiteName: $0) } ?? .standard
 
     static let defaults: [String: Any] = [
-        "enabled": true, "effect": Effect.ghost.rawValue, "strength": 0.5, "startAngle": 90.0, "clearWhenStill": true,
+        "enabled": true, "effect": Effect.card.rawValue, "strength": 0.5, "startAngle": 90.0, "clearWhenStill": true,
         "stillDelay": 2.0, "softness": 0.65, "shadow": 0.65, "capture": CaptureMode.live.rawValue, "smoothness": "Display",
         "autoUpdate": true,
         // the panel's own, never a Tidewall field
@@ -85,7 +85,7 @@ final class Settings: NSObject {
     func word(_ k: String) -> String { store.string(forKey: k) ?? (Settings.defaults[k] as? String ?? "") }
 
     var enabled: Bool { bool("enabled") }
-    var effect: Effect { Effect(rawValue: word("effect")) ?? .ghost }
+    var effect: Effect { Effect(rawValue: word("effect")) ?? .card }
     var capture: CaptureMode { CaptureMode(rawValue: word("capture")) ?? .live }
     var startAngle: Double { number("startAngle") }
     var clearWhenStill: Bool { bool("clearWhenStill") }

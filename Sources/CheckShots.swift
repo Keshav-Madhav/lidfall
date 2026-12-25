@@ -22,7 +22,7 @@ extension Check {
 
     struct Shot { let name, note: String; var angle = 104.0; let set: (PanelModel) -> Void }
     static let windowShots: [Shot] = [
-        Shot(name: "effect", note: "Effect page: Ghost, the preview lid at 70°, plays below 90°, no Tidewall", angle: 70) { _ in },
+        Shot(name: "effect", note: "Effect page: Card (the default), the preview lid at 70°, plays below 90°, no Tidewall", angle: 70) { _ in },
         Shot(name: "folding", note: "Fold chosen, the preview following your lid at 52°", angle: 52) { $0.effect = .fold; $0.shotFollowing = true; $0.angle = 52 },
         Shot(name: "hover", note: "The pointer over Drain's tile while Card is chosen: the preview and the card show Drain", angle: 64) { $0.effect = .card; $0.hover = .drain },
         Shot(name: "permission", note: "Before Screen Recording is allowed: Dusk plays meanwhile", angle: 70) { $0.permitted = false },
@@ -114,7 +114,7 @@ extension Check {
         guard let out = args.first else { throw Failure("preview <out.jpg>") }
         _ = NSApplication.shared
         let scale = max(1, min(2, UserDefaults.standard.integer(forKey: "previewScale")))
-        let effect = Effect(rawValue: UserDefaults.standard.string(forKey: "previewEffect") ?? "") ?? .ghost
+        let effect = Effect(rawValue: UserDefaults.standard.string(forKey: "previewEffect") ?? "") ?? .card
         let w = 2400, h = 1500, r = try Renderer()
         guard let pb = Desktop.make(width: w, height: h), let (src, keep) = r.texture(pb), let chain = r.makeChain(width: w, height: h) else { throw Failure("no picture") }
         _ = keep

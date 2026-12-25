@@ -7,7 +7,7 @@ A small macOS app that reads your MacBook's hinge and bends the desktop with it,
 
 <p align="center">Free and open source · macOS 14+ on an Apple Silicon MacBook · no account, no tracking</p>
 
-<p align="center"><img src="docs/effects.jpg" width="860" alt="Seven ways the desktop moves as the lid comes down: Ghost, Hinge, Card, Roll, Fold, Drain and Dusk"></p>
+<p align="center"><img src="docs/effects.jpg" width="860" alt="Seven ways the desktop moves as the lid comes down: Card, Ghost, Hinge, Roll, Fold, Drain and Dusk"></p>
 
 Start to close the lid and your desktop goes with it: it tips back like a card, folds like a page, rolls up to the
 hinge or drains away like water. Open it again and everything is where it was. Hold the lid still at any angle and
@@ -50,9 +50,9 @@ on. Opening the app again brings the window back.
 
 | Effect | What it does |
 |---|---|
-| **Ghost** | Your desktop sinks into a band of light at the hinge, like an old screen switching off |
-| Hinge | Your desktop swells from the hinge and goes soft as the dark closes in |
-| Card | It tips back from the hinge like a card |
+| **Card** (the default) | Your desktop tips back from the hinge like a card |
+| Ghost | It sinks into a band of light at the hinge, like an old screen switching off |
+| Hinge | It swells from the hinge and goes soft as the dark closes in |
 | Roll | It rolls up from the top onto a roll that travels down to the hinge |
 | Fold | The top half folds down over the bottom like a page |
 | Drain | It drains away into water at the hinge, turning as it goes |

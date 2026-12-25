@@ -11,6 +11,7 @@
 - Gentler, cleaner effects: the blur comes in later, Fold's crease and Drain's water were rebuilt, Dusk lost its stars.
 - Settings written from outside (`defaults write`) reach Lidfall at once.
 - Opening Lidfall yourself always shows its window.
+- Card is the default effect now (the one blind critics picked in every round), for new installs.
 - Ghost is new: your desktop sinks into a band of light at the hinge, like an old screen switching off. (It held the
   desktop still in the air before, which looked too much like Card.)
 - Every effect fades to black evenly over the second half of the close, instead of all at once at the end. Hinge's dark

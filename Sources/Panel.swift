@@ -8,7 +8,7 @@ final class PanelModel: ObservableObject {
     enum Page: String, CaseIterable { case effect = "Effect", settings = "Settings", about = "About" }
     @Published var page = Page.effect
     @Published var enabled = true
-    @Published var effect = Effect.ghost
+    @Published var effect = Effect.card
     @Published var strength = 0.5
     @Published var startAngle = 90.0
     @Published var stillDelay = 2.0
