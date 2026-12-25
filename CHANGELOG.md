@@ -12,8 +12,8 @@
 - Settings written from outside (`defaults write`) reach Lidfall at once.
 - Opening Lidfall yourself always shows its window.
 - Card is the default effect now (the one blind critics picked in every round), for new installs.
-- Ghost is new: your desktop sinks into a band of light at the hinge, like an old screen switching off. (It held the
-  desktop still in the air before, which looked too much like Card.)
+- Ghost is new: your desktop turns into a glowing outline of itself from the top as the lid comes down, then fades.
+  (It held the desktop still in the air before, which looked too much like Card.)
 - Every effect fades to black evenly over the second half of the close, instead of all at once at the end. Hinge's dark
   closes in from the sides, Dusk starts with the lid, Roll grows from nothing, Fold's crease comes in gently, and
   Drain lost the ring at its opening.

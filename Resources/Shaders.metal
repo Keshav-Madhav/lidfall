@@ -87,56 +87,44 @@ static float3 desk(texture2d<float> src, texture2d<float> chain, float2 uv, floa
 static float grain(float2 q) { return fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453) - 0.5; }
 #define OUT(c) return float4(saturate((c) * closing(u.progress) + grain(in.pos.xy) * (1.0 / 255) * closing(u.progress) * step(0.0005, u.progress)), 1);
 
-// Ghost: the desktop sinks into a band of light along the hinge, the way an old screen switches off. It flattens down
-// to the hinge (going softer as it flattens, so text becomes soft lines, never squashed letters), turns pale and gives
-// off light as it thins, and ends as a soft band of light that draws in from the sides and goes out. (Until 2026-12-25
-// Ghost held the desktop still in the air while the glass tilted; drawn on the screen that was a trapezoid on black,
-// and blind critics took it for Card. Four rounds of three blind critics chose this from nine candidates.)
-static float3 pale(float3 c, float amount) { float l = dot(c, float3(0.3, 0.59, 0.11)); return mix(c, l * float3(0.9, 0.95, 1.0), amount); }
-
-// the picture squashed to `rows` of its rows per screen row: each screen row is the average of the rows it now holds,
-// sharp across and averaged down, softened by `r` target pixels
-static float3 squashed(texture2d<float> src, texture2d<float> chain, float x, float my, float rows, float r, constant Uniforms& u) {
-    float k = u.size.y / float(chain.get_height());
-    float span = rows / u.size.y * saturate((rows - 1) * 2);          // (no averaging until it's really squashed: exact at the start)
-    float rr = max(r, rows / 6 * 0.5);
-    float L = clamp(log2(max(rr / k, 0.001)) + 0.3, 0.0, u.levels - 1);
-    float3 acc = 0;
-    for (int i = 0; i < 6; i++) {
-        float2 m = float2(x, saturate(my + ((float(i) + 0.5) / 6 - 0.5) * span));
-        acc += rr < 0.6 ? src.sample(lin, m, level(0)).rgb : chain.sample(lin, m, level(L)).rgb;
-    }
-    return acc / 6;
-}
+// Ghost: as the lid comes down, the desktop turns into a glowing outline of itself, from the top: every window, the
+// moon, the hills and the lines of text drawn in pale light on the dark, a ghost of the screen, which then fades. The
+// outline is the picture's own edges (how fast its brightness changes, at two sizes, the larger counting most), so
+// it's whatever is on screen. The colour leaves first and the outline glows in after it, over a short band that comes
+// down with the lid's top edge, and the picture settles a little toward the hinge. (Ghost held the desktop still in
+// the air until 2026-12-25, which blind critics took for Card; then it sank into a band of light at the hinge, which
+// they found plain. Six rounds of three blind critics led here.)
+static float lum(float3 c) { return dot(c, float3(0.3, 0.59, 0.11)); }
 
 fragment float4 ghost(ARGS) {
     EXACT
-    float2 uv = in.pos.xy / u.size;
+    float2 uv0 = in.pos.xy / u.size;
     float p = u.progress;
-    float s = saturate(p * 1.06 * mix(0.8, 1.2, u.strength));
-    float H = max(1 - pow(s, 1.1), 0.0025);                         // the picture's height
-    float y0 = 1 - H, px = 1 / u.size.y;
-    float glow = smoothstep(0.15, 0.7, s), light = smoothstep(0.45, 0.95, s);
-    // its top edge is soft (a hard black line on the menu bar read as a crop)
-    float feather = 0.012 * smoothstep(0.0, 0.3, s) + px;
-    float in_ = smoothstep(y0 - feather, y0 + px, uv.y);
-    float3 col = 0;
-    if (in_ > 0) {
-        float my = saturate((uv.y - y0) / H);
-        float3 c = squashed(src, chain, uv.x, my, 1 / H, u.blur * 0.5 + (1 - H) * 7 * u.size.y / 1964, u);
-        float3 bloom = chain.sample(lin, float2(uv.x, my), level(u.levels - 2)).rgb;
-        c = pale(mix(c * (1 + 0.3 * smoothstep(0.3, 0.97, s)), bloom * 1.15, 0.35 * light) + bloom * 0.15 * glow, 0.3 * glow + 0.3 * light) * mix(1.0, 0.88, glow);
-        col = c * in_;
+    float2 hb = float2(0.5, 1.0);
+    float2 uv = hb + (uv0 - hb) * (1 + 0.06 * smoothstep(0.0, 1.0, p));
+    float soft = 0.22;
+    float front = mix(-0.02, 1.0 + soft, saturate(p / 0.7));       // at the top from the first degrees, at the hinge by 70%
+    float g = smoothstep(0.0, 1.0, saturate((front - uv0.y) / soft));
+    float3 c = inside(uv) ? desk(src, chain, uv, u.blur * 0.4, u) * edge(uv) : float3(0);
+    float3 col = c;
+    if (g > 0.001) {
+        float k = u.size.y / float(chain.get_height());
+        float2 d1 = 3.0 / u.size, d2 = 8.0 / u.size;
+        float L1 = clamp(log2(2.4 / k), 0.0, u.levels - 1), L2 = clamp(log2(6.0 / k), 0.0, u.levels - 1);
+        #define LS(o, L) lum(chain.sample(lin, uv + (o), level(L)).rgb)
+        float e1 = length(float2(LS(float2(d1.x, 0), L1) - LS(float2(-d1.x, 0), L1), LS(float2(0, d1.y), L1) - LS(float2(0, -d1.y), L1)));
+        float e2 = length(float2(LS(float2(d2.x, 0), L2) - LS(float2(-d2.x, 0), L2), LS(float2(0, d2.y), L2) - LS(float2(0, -d2.y), L2)));
+        #undef LS
+        // one soft line per real edge: faint gradients (the sky) give nothing, strong ones never blow out
+        float line = smoothstep(0.035, 0.32, e1 * 0.3 + e2 * 1.4);
+        float3 outline = float3(0.6, 0.76, 1.0) * line * 0.9 * (1 - 0.35 * p) + float3(0.3, 0.4, 0.65) * lum(c) * 0.08;
+        // the colour leaves first, then the outline glows in: never a grey mixture of the two
+        col = c * (1 - smoothstep(0.0, 0.55, g)) + outline * smoothstep(0.35, 1.0, g) * edge(uv);
     }
-    // a faint, even light thrown up into the dark above it, in the picture's own colour
-    float3 haze = pale(chain.sample(lin, float2(0.5, 0.55), level(u.levels - 1)).rgb, 0.5);
-    col += haze * exp(-max(0.0, y0 - uv.y) / (0.006 + 0.02 * H)) * 0.18 * glow * (1 - in_);
-    // the end: what's left of it is a soft band of light along the hinge, drawing in from the sides as it goes out (a
-    // hairline there read as a glitch to two critics)
-    float band = exp(-pow((1 - uv.y) / (0.012 + 0.03 * H), 2)) * smoothstep(0.5, 0.2, abs(uv.x - 0.5) - 0.3 * (1 - smoothstep(0.75, 1.0, p)));
-    col += haze * 1.6 * band * smoothstep(0.7, 0.92, p) * (1 - in_ * 0.5);
-    float fade = 1 - 0.35 * smoothstep(0.5, 0.85, p) - 0.65 * smoothstep(0.85, 1.0, p);
-    return float4(saturate(col * fade + grain(in.pos.xy) * (1.0 / 255) * fade * step(0.0005, p)), 1);
+    // a faint light along the band where it's changing, as if the lid's edge passed
+    col += float3(0.55, 0.7, 1.0) * 0.07 * exp(-pow((uv0.y - front + soft * 0.5) / 0.035, 2)) * smoothstep(0.0, 0.08, p) * (1 - smoothstep(0.55, 0.75, p));
+    col *= 1 - u.shadow * 0.2 * p;
+    OUT(col)
 }
 
 // Hinge: the desktop swells from the hinge and goes soft, and the dark comes in from the top corners.

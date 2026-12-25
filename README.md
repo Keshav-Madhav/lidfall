@@ -51,7 +51,7 @@ on. Opening the app again brings the window back.
 | Effect | What it does |
 |---|---|
 | **Card** (the default) | Your desktop tips back from the hinge like a card |
-| Ghost | It sinks into a band of light at the hinge, like an old screen switching off |
+| Ghost | It turns into a glowing outline of itself from the top, a ghost of your screen, then fades |
 | Hinge | It swells from the hinge and goes soft as the dark closes in |
 | Roll | It rolls up from the top onto a roll that travels down to the hinge |
 | Fold | The top half folds down over the bottom like a page |
