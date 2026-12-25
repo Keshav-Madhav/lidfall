@@ -11,6 +11,14 @@
 - Gentler, cleaner effects: the blur comes in later, Fold's crease and Drain's water were rebuilt, Dusk lost its stars.
 - Settings written from outside (`defaults write`) reach Lidfall at once.
 - Opening Lidfall yourself always shows its window.
+- Ghost is new: your desktop sinks into a band of light at the hinge, like an old screen switching off. (It held the
+  desktop still in the air before, which looked too much like Card.)
+- Every effect fades to black evenly over the second half of the close, instead of all at once at the end. Hinge's dark
+  closes in from the sides, Dusk starts with the lid, Roll grows from nothing, Fold's crease comes in gently, and
+  Drain lost the ring at its opening.
+- A fold's memory at its peak is about a third lower again, and it costs less CPU to start.
+- The window: hovering an effect shows it in the card too, the card is as tall as the preview, the dashed lid says
+  where the effect plays, and the notes are shorter.
 
 ## [1.0.0]
 

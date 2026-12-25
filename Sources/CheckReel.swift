@@ -75,7 +75,7 @@ extension Check {
         }
 
         // the sheet and the strips
-        let moments = [0.06, 0.15, 0.28, 0.42, 0.56, 0.7, 0.84]
+        let moments = [0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.93]
         let tw = 420, th = tw * H / W, gap = 10, left = 60
         let sheet = canvas(left + (moments.count + 1) * (tw + gap) + gap, rows.count * (th + gap) + gap + 34)
         for (m, title) in (["desktop"] + moments.map { String(format: "%.0f%%", $0 * 100) }).enumerated() {

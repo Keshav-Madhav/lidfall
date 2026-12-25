@@ -50,8 +50,8 @@ on. Opening the app again brings the window back.
 
 | Effect | What it does |
 |---|---|
-| **Ghost** | Your desktop holds still in the air where the lid was resting, while the glass tilts toward you |
-| Hinge | Your desktop swells from the hinge and goes soft |
+| **Ghost** | Your desktop sinks into a band of light at the hinge, like an old screen switching off |
+| Hinge | Your desktop swells from the hinge and goes soft as the dark closes in |
 | Card | It tips back from the hinge like a card |
 | Roll | It rolls up from the top onto a roll that travels down to the hinge |
 | Fold | The top half folds down over the bottom like a page |
@@ -91,9 +91,10 @@ Try It). Tidewall offers it only on a Mac that has a lid sensor. Lidfall works e
   frames are drawn once the picture is soft enough that half size looks the same, and the overlay itself drops to half
   size then too. Frames go to Metal as IOSurfaces without a copy; the blur is built on the GPU from each new frame.
   Each effect takes 0.3 to 0.8 ms of GPU per frame at the display's full resolution. Frames are drawn only while
-  something visibly changes. Measured off screen with real capture (`--check folds screen`): about 206 MB at the peak
-  of a fold, as Activity Monitor counts it, of which 74 MB is the GPU context any app gets on its first Metal frame on
-  this Mac, and about 4% of a core at 60 Hz.
+  something visibly changes. Measured off screen (`--check folds`): about 150 MB at the peak of a fold, as Activity Monitor
+  counts it, of which 74 MB is the GPU context any app gets on its first Metal frame on this Mac, and about 3% of a core
+  averaged over a fold at 60 Hz. (The blur chain is built with render passes only: the first blit encoder a process
+  uses costs about 60 MB more.)
 - **Frame rate:** your display's own on power, 60 Hz on battery, 30 when the Mac runs hot.
 - **After a fold:** the window, layer, pictures, stream and Metal are released; memory is back to about 13 MB within
   seconds.

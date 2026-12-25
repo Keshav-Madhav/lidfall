@@ -11,7 +11,7 @@ enum Effect: String, CaseIterable, Identifiable {
     /// One line, for the panel.
     var about: String {
         switch self {
-        case .ghost: return "Your desktop holds still in the air as the glass tilts toward you."
+        case .ghost: return "Your desktop sinks into a band of light at the hinge, like an old screen switching off."
         case .hinge: return "Your desktop swells from the hinge and goes soft."
         case .card: return "Your desktop tips back from the hinge like a card."
         case .roll: return "Your desktop rolls up from the top and down to the hinge."

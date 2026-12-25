@@ -42,7 +42,9 @@ constant float3 E = float3(0, 0.55, 2.4);        // the viewer
 
 static float rad(float d) { return d * (M_PI_F / 180); }
 
-static float closing(float p) { float p2 = p * p; return 1 - p2 * p2 * p2; }
+// how much of the picture is left as the lid comes down: all of it until about halfway, then a long, even fade to black
+// (1 - p^6 kept nearly everything to 84% and left the last few degrees to drop to black at once: three critics saw it)
+static float closing(float p) { float x = saturate((p - 0.45) / 0.55); return 1 - pow(x * x * (3 - 2 * x), 1.5); }
 
 static bool inside(float2 m) { return m.x >= 0 && m.x <= 1 && m.y >= 0 && m.y <= 1; }
 
@@ -85,32 +87,56 @@ static float3 desk(texture2d<float> src, texture2d<float> chain, float2 uv, floa
 static float grain(float2 q) { return fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453) - 0.5; }
 #define OUT(c) return float4(saturate((c) * closing(u.progress) + grain(in.pos.xy) * (1.0 / 255) * closing(u.progress) * step(0.0005, u.progress)), 1);
 
-// Ghost: the picture stays where the lid was resting while the glass tilts toward you, so you look through the glass
-// at a desktop that holds still in the air behind it.
+// Ghost: the desktop sinks into a band of light along the hinge, the way an old screen switches off. It flattens down
+// to the hinge (going softer as it flattens, so text becomes soft lines, never squashed letters), turns pale and gives
+// off light as it thins, and ends as a soft band of light that draws in from the sides and goes out. (Until 2026-12-25
+// Ghost held the desktop still in the air while the glass tilted; drawn on the screen that was a trapezoid on black,
+// and blind critics took it for Card. Four rounds of three blind critics chose this from nine candidates.)
+static float3 pale(float3 c, float amount) { float l = dot(c, float3(0.3, 0.59, 0.11)); return mix(c, l * float3(0.9, 0.95, 1.0), amount); }
+
+// the picture squashed to `rows` of its rows per screen row: each screen row is the average of the rows it now holds,
+// sharp across and averaged down, softened by `r` target pixels
+static float3 squashed(texture2d<float> src, texture2d<float> chain, float x, float my, float rows, float r, constant Uniforms& u) {
+    float k = u.size.y / float(chain.get_height());
+    float span = rows / u.size.y * saturate((rows - 1) * 2);          // (no averaging until it's really squashed: exact at the start)
+    float rr = max(r, rows / 6 * 0.5);
+    float L = clamp(log2(max(rr / k, 0.001)) + 0.3, 0.0, u.levels - 1);
+    float3 acc = 0;
+    for (int i = 0; i < 6; i++) {
+        float2 m = float2(x, saturate(my + ((float(i) + 0.5) / 6 - 0.5) * span));
+        acc += rr < 0.6 ? src.sample(lin, m, level(0)).rgb : chain.sample(lin, m, level(L)).rgb;
+    }
+    return acc / 6;
+}
+
 fragment float4 ghost(ARGS) {
     EXACT
     float2 uv = in.pos.xy / u.size;
-    float a = u.size.x / u.size.y, p = u.progress;
-    float k = mix(0.45, 1.15, u.strength);
-    float t0 = rad(u.rest), t1 = rad(max(6.0, u.rest - (u.rest - u.angle) * k));
-    float h = 1 - uv.y;
-    float3 P = float3((uv.x - 0.5) * a, h * sin(t1), h * cos(t1));     // this pixel, on the glass
-    float3 N = float3(0, cos(t0), -sin(t0));                          // the resting plane's normal
-    float den = dot(N, P - E);
-    if (abs(den) < 1e-6) OUT(float3(0))
-    float t = -dot(N, E) / den;
-    float3 Q = E + t * (P - E);                                       // where the ray meets the resting plane
-    float2 m = float2(Q.x / a + 0.5, 1 - dot(Q, float3(0, sin(t0), cos(t0))));
-    if (t <= 0 || !inside(m)) OUT(float3(0))
-    float3 c = desk(src, chain, m, u.blur * mix(0.2, 1.1, h), u);       // sharp where glass and plane meet, at the hinge
-    float rim = smoothstep(0.0, 0.09, min(min(m.x, 1 - m.x), min(m.y, 1 - m.y)));
-    // where the glass leans so far that a pixel of the still plane spans several of the screen's, the picture would
-    // only smear: it fades into the dark there instead
-    float spread = fwidth(m.y) / max(fwidth(uv.y), 1e-6);
-    float clear = smoothstep(0.3, 0.65, spread);
-    c *= (1 - u.shadow * 0.5 * p) * mix(1.0, rim, u.shadow * p) * edge(m) * mix(1.0, clear, smoothstep(0.2, 0.45, p));
-    c += 0.07 * sin(rad(u.rest - u.angle)) * exp(-pow((uv.y - 0.15 - 0.7 * p) / 0.1, 2)) * edge(m);   // light sliding down the glass
-    OUT(c)
+    float p = u.progress;
+    float s = saturate(p * 1.06 * mix(0.8, 1.2, u.strength));
+    float H = max(1 - pow(s, 1.1), 0.0025);                         // the picture's height
+    float y0 = 1 - H, px = 1 / u.size.y;
+    float glow = smoothstep(0.15, 0.7, s), light = smoothstep(0.45, 0.95, s);
+    // its top edge is soft (a hard black line on the menu bar read as a crop)
+    float feather = 0.012 * smoothstep(0.0, 0.3, s) + px;
+    float in_ = smoothstep(y0 - feather, y0 + px, uv.y);
+    float3 col = 0;
+    if (in_ > 0) {
+        float my = saturate((uv.y - y0) / H);
+        float3 c = squashed(src, chain, uv.x, my, 1 / H, u.blur * 0.5 + (1 - H) * 7 * u.size.y / 1964, u);
+        float3 bloom = chain.sample(lin, float2(uv.x, my), level(u.levels - 2)).rgb;
+        c = pale(mix(c * (1 + 0.3 * smoothstep(0.3, 0.97, s)), bloom * 1.15, 0.35 * light) + bloom * 0.15 * glow, 0.3 * glow + 0.3 * light) * mix(1.0, 0.88, glow);
+        col = c * in_;
+    }
+    // a faint, even light thrown up into the dark above it, in the picture's own colour
+    float3 haze = pale(chain.sample(lin, float2(0.5, 0.55), level(u.levels - 1)).rgb, 0.5);
+    col += haze * exp(-max(0.0, y0 - uv.y) / (0.006 + 0.02 * H)) * 0.18 * glow * (1 - in_);
+    // the end: what's left of it is a soft band of light along the hinge, drawing in from the sides as it goes out (a
+    // hairline there read as a glitch to two critics)
+    float band = exp(-pow((1 - uv.y) / (0.012 + 0.03 * H), 2)) * smoothstep(0.5, 0.2, abs(uv.x - 0.5) - 0.3 * (1 - smoothstep(0.75, 1.0, p)));
+    col += haze * 1.6 * band * smoothstep(0.7, 0.92, p) * (1 - in_ * 0.5);
+    float fade = 1 - 0.35 * smoothstep(0.5, 0.85, p) - 0.65 * smoothstep(0.85, 1.0, p);
+    return float4(saturate(col * fade + grain(in.pos.xy) * (1.0 / 255) * fade * step(0.0005, p)), 1);
 }
 
 // Hinge: the desktop swells from the hinge and goes soft, and the dark comes in from the top corners.
@@ -123,12 +149,11 @@ fragment float4 hinge(ARGS) {
     float grow = 1 + p * mix(0.15, 0.6, u.strength);
     float2 m = c + (uv - c) / grow;                                    // swelling from the middle of the hinge
     float3 col = inside(m) ? desk(src, chain, m, u.blur, u) * edge(m) : float3(0);
-    // the dark comes in from both top corners, growing from the start: about half the picture by 70%
-    // the dark comes down from the top, widest at the corners, soft everywhere: never a shape with an edge
-    float near = min(length(uv * float2(a, 1)), length((uv - float2(1, 0)) * float2(a, 1)));
-    float dark = saturate(p * 1.3 * exp(-near / max(0.05, 1.1 * pow(p, 0.7))) + p * p * (1 - uv.y));
-    float top = smoothstep(1.05 - p * 1.1, 1.3 - p * 1.1, 1 - uv.y);  // and a soft edge of dark coming down from the top
-    col *= (1 - mix(0.55, 0.95, u.shadow) * dark) * (1 - u.shadow * 0.4 * p * smoothstep(0.3, 1.2, length(d))) * (1 - 0.9 * top);
+    // the dark closes in from every edge toward the middle of the hinge, soft all round (it came down from the top
+    // until 2026-12-25, and critics took it for Dusk with a blur: 6 and 7 of 10 alike)
+    float reach = mix(1.75, 0.05, pow(p, 0.8));                       // how far from the hinge the light still reaches
+    float dark = smoothstep(reach - 0.55, reach + 0.25, length(d * float2(1.2, 0.65)));   // (from the sides more than the top: from the top it was Dusk again)
+    col *= (1 - mix(0.75, 1.0, u.shadow) * dark) * (1 - u.shadow * 0.25 * p);
     OUT(col)
 }
 
@@ -157,22 +182,25 @@ fragment float4 roll(ARGS) {
     EXACT
     float2 uv = in.pos.xy / u.size;
     float p = u.progress, v = uv.y;
-    float R0 = 0.02, R = R0 + 0.1 * p * mix(0.6, 1.4, u.strength);
+    float R0 = 0.004, R = R0 + 0.1 * p * mix(0.6, 1.4, u.strength);   // (it grows from nothing: a 4% tube at the start read as a pipe from nowhere)
     float vc = p * (1 + 2 * R0) - R0;                                 // where the roll touches the sheet
     float3 col = 0;
     if (v > vc + R) {                                                 // the flat sheet still to come: it hasn't moved
         col = desk(src, chain, uv, u.blur * 0.2, u);
-        col *= 1 - u.shadow * 0.65 * exp(-(v - vc - R) / 0.05) * saturate(p * 6);     // the roll's shadow on it
+        col *= 1 - u.shadow * 0.75 * exp(-(v - vc - R) / (0.025 + 0.05 * p)) * saturate(p * 8);   // the roll's shadow on it
     } else if (v >= vc - R) {                                         // the roll: the back of the paper, wound up
         float s = clamp((vc - v) / R, -1.0, 1.0);
         float psi = M_PI_F - asin(s);                                 // round from the contact line
         float mat = vc - R * psi;                                     // the sheet wound to here
         float nz = -cos(psi);                                         // 1 facing you
         float lit = 0.3 + 0.7 * max(nz, 0.0);
-        if (mat < 0) col = float3(0.05, 0.06, 0.1) * lit;            // the bare core
+        // paper, a blue grey that sits with the desktop (neutral grey read as a chrome pipe; the picture's colours through
+        // it, even faint, read as a smeared copy of the desktop)
+        float3 paper = float3(0.33, 0.355, 0.42);
+        if (mat < 0) col = paper * lit + pow(max(nz, 0.0), 24) * 0.12;   // the first turn
         else {
             float wrap = 1 - 0.25 * smoothstep(0.9, 1.0, fract(-mat / (2 * M_PI_F * R)));   // where one turn lies on the last
-            col = float3(0.36, 0.36, 0.38) * lit * wrap + pow(max(nz, 0.0), 24) * 0.12;      // plain paper (the print showing through made seams)
+            col = paper * lit * wrap + pow(max(nz, 0.0), 24) * 0.12;
         }
     }
     OUT(col)
@@ -185,7 +213,8 @@ fragment float4 fold(ARGS) {
     float2 uv = in.pos.xy / u.size;
     float a = u.size.x / u.size.y, p = u.progress;
     float phi = p * M_PI_F;
-    float3 e = E - float3(0, 0.5, 0);                                 // the viewer, from the crease
+    float3 e = float3(0, 0.05, 2.9);                                  // the viewer, from the crease (further than the others: nearer, the
+                                                                      // flap's near edge spread so wide that its lines seemed to shear)
     float3 S = float3((uv.x - 0.5) * a, 0.5 - uv.y, 0);
     float3 n = float3(0, -sin(phi), cos(phi));
     float den = dot(n, S - e);
@@ -199,9 +228,9 @@ fragment float4 fold(ARGS) {
             if (dot(n, e) > 0) c = desk(src, chain, m, u.blur, u) * mix(1.0, 0.12 + 0.88 * pow(max(cos(phi), 0.0), 1.4), u.shadow);
             else {                                                    // the back of the page: paper, the print faint through it
                 float l = dot(chain.sample(lin, m, level(max(0.0, u.levels - 1))).rgb, float3(0.3, 0.59, 0.11));
-                c = (float3(0.22, 0.23, 0.27) + l * 0.06) * (0.3 + 0.7 * max(0.0, -cos(phi))) * mix(0.75, 1.15, h / 0.5);   // paper, lit along its length
+                c = (float3(0.15, 0.16, 0.19) + l * 0.07) * (0.3 + 0.7 * max(0.0, -cos(phi))) * mix(0.7, 1.15, h / 0.5);   // paper, lit along its length, the print through it
             }
-            c += 0.08 * sin(phi) * exp(-h / 0.025);                   // a soft roundness along the crease, not a line
+            c += 0.08 * sin(phi) * exp(-h / 0.025) * smoothstep(0.03, 0.2, p);   // a soft roundness along the crease, not a line
             OUT(c * edge(float2(m.x, m.y * 2)))
         }
     }
@@ -209,7 +238,8 @@ fragment float4 fold(ARGS) {
     float3 c = desk(src, chain, uv, u.blur * 0.3, u);                 // the half that stays put stays sharp
     // the flap's shadow, falling from the crease and spreading as the flap comes over
     float spread = mix(0.06, 0.22, smoothstep(0.3, 0.9, p));
-    c *= (1 - u.shadow * 0.7 * sin(phi) * exp(-(uv.y - 0.5) / spread)) * (1 - 0.3 * sin(phi) * exp(-(uv.y - 0.5) / 0.02));
+    float ease = smoothstep(0.02, 0.2, p);
+    c *= (1 - u.shadow * 0.7 * sin(phi) * ease * exp(-(uv.y - 0.5) / spread)) * (1 - 0.2 * sin(phi) * ease * exp(-(uv.y - 0.5) / 0.05));
     OUT(c)
 }
 
@@ -239,7 +269,7 @@ fragment float4 drain(ARGS) {
     col *= 1 - u.shadow * 0.5 * exp(-r * 3) * saturate(p * 3);
     col *= mix(float3(1), float3(0.84, 0.91, 1.0), on * exp(-r * 2.2));
     col = mix(col, float3(0.01, 0.02, 0.05), smoothstep(hole + 0.14, hole - 0.16, r));      // the water, no hard edge
-    col += float3(0.7, 0.82, 1.0) * (pow(max(ripple, 0.0), 3) * 0.06 + exp(-pow((r - hole) / 0.025, 2)) * 0.1 * on * (1 - smoothstep(0.3, 0.75, p)));
+    col += float3(0.7, 0.82, 1.0) * pow(max(ripple, 0.0), 3) * 0.06;
     OUT(col)
 }
 
@@ -248,13 +278,14 @@ fragment float4 drain(ARGS) {
 fragment float4 dusk(VOut in [[stage_in]], constant Uniforms& u [[buffer(0)]]) {
     float2 uv = in.pos.xy / u.size;
     float p = u.progress;
-    float front = p * 1.6 - 0.35;                                     // where night has reached
-    float d = smoothstep(0.0, 1.0, saturate((front - uv.y) / 0.3 + 0.5));
+    float front = p * 1.6 - 0.21;                                     // where night has reached: from the first degrees (it waited until 25%),
+                                                                      // and nowhere at all at 0
+    float d = smoothstep(0.0, 1.0, saturate((front - uv.y) / 0.42 + 0.5));
     float alpha = mix(d * mix(0.86, 0.97, u.shadow), 1.0, pow(p, 5.0));
     float3 night = mix(float3(0.02, 0.03, 0.08), float3(0.0), smoothstep(0.0, 0.9, front - uv.y)) * alpha;
     // (no stars: Dusk can't see the desktop, and stars drawn over windows read as dust)
     // the light along the hinge, over the night (premultiplied "over": it never adds past opaque)
-    float g = exp(-(1 - uv.y) / mix(0.05, 0.11, u.strength)) * 6.75 * p * (1 - p) * (1 - p) * 0.85;
+    float g = exp(-(1 - uv.y) / mix(0.03, 0.07, u.strength)) * 6.75 * p * (1 - p) * (1 - p) * 0.5;
     float3 rgb = float3(0.62, 0.72, 1.0) * g + night * (1 - g);
     float a = g + alpha * (1 - g);
     return float4(rgb * closing(p), a);
