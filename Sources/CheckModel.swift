@@ -1,6 +1,7 @@
 import AppKit
 import Metal
 import SceneKit
+import Accelerate
 
 extension Check {
     /// `model <folder> [what]`: the 3D MacBook (MacBookModel) rendered for review, with Lidfall's real Card effect on its
@@ -49,8 +50,11 @@ extension Check {
         let sr = SCNRenderer(device: r.device, options: nil)
         sr.scene = model.scene
         sr.pointOfView = model.cameraNode
+        /// A frame `w` x `h`: drawn at twice the size with 4x multisampling and scaled down with a Lanczos filter, so thin
+        /// lines (the trackpad's gap, the rim's highlight) stay whole at 1x and edges get 16 samples a pixel.
         func shot(_ w: Int, _ h: Int) -> CGImage {
-            sr.snapshot(atTime: 0, with: CGSize(width: w, height: h), antialiasingMode: .multisampling4X).cgImage(forProposedRect: nil, context: nil, hints: nil)!
+            let big = sr.snapshot(atTime: 0, with: CGSize(width: w * 2, height: h * 2), antialiasingMode: .multisampling4X).cgImage(forProposedRect: nil, context: nil, hints: nil)!
+            return downscale(big, w, h)
         }
         func png(_ img: CGImage, _ name: String) throws { try Desktop.write(img, to: out(name)) }
 
@@ -77,6 +81,8 @@ extension Check {
                 ("notch", notch, 9, 34, 22),
                 ("lip", SIMD3(4, 9, 108), 7, 22, 16),
                 ("keyboard", SIMD3(-50, 12, -45), 3.2, 34, 30),
+                ("arrows-top", SIMD3(105, 12, -2), 10, 0, 89),          // (from straight above: the arrows' legends as they are)
+                ("ports", SIMD3(-150, 7, -60), 6, 78, 10),
             ]
             for (name, f, zoom, az, el) in views {
                 model.frame(size: CGSize(width: 2400, height: 1600), azimuth: az, elevation: el, distance: 1150, focus: f, zoom: zoom)
@@ -132,9 +138,11 @@ extension Check {
             // the window's stage: 520 × 392 points, the readout above the MacBook (48) and the hint below it (46)
             let pt = CGSize(width: 520, height: 392)
             model.scene.background.contents = NSColor.clear
+            model.floorGlow.isHidden = true            // (the window's own card is the table)
+            defer { model.floorGlow.isHidden = false }
             for k in [1, 2] {
                 let w = Int(pt.width) * k, h = Int(pt.height) * k
-                model.frame(size: CGSize(width: w, height: h), margin: 12.0 / 520, marginY: 48.0 / 392)
+                model.frame(size: CGSize(width: w, height: h), margin: 12.0 / 520, marginY: 48.0 / 392, maxAngle: 125)   // (the preview's lid never passes 125)
                 for (mode, a) in [("dark", 58.0), ("light", 58.0), ("dark", 104.0), ("light", 104.0), ("dark", 14.0)] where what != "windowvideo" {
                     model.angle = a
                     screen(.card, a, window: true)
@@ -152,12 +160,18 @@ extension Check {
             }
         }
 
-        if what == "all" || what == "bench" {
+        if what == "all" || what == "bench" || what == "benchlite" {
+            if what == "benchlite" {        // (a lighter live set-up: forward shadows, 8 samples, 2048 map; no area light)
+                model.keyLight.light?.shadowMode = .forward
+                model.keyLight.light?.shadowSampleCount = 8
+                model.keyLight.light?.shadowMapSize = CGSize(width: 2048, height: 2048)
+                model.boxLight.isHidden = true
+            }
             // the window's 2x size: a frame into a texture as the window would draw it (no read back), GPU time from the
             // command buffer; the effect's own frame on top of that is Lidfall's existing cost
             let w = 1040, h = 784
             model.scene.background.contents = NSColor.clear
-            model.frame(size: CGSize(width: w, height: h), margin: 12.0 / 520, marginY: 48.0 / 392)
+            model.frame(size: CGSize(width: w, height: h), margin: 12.0 / 520, marginY: 48.0 / 392, maxAngle: 125)   // (the preview's lid never passes 125)
             let cd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: w, height: h, mipmapped: false)
             cd.usage = [.renderTarget, .shaderRead]; cd.storageMode = .private
             let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: w, height: h, mipmapped: false)
@@ -184,6 +198,21 @@ extension Check {
             let mb = Double(r.device.currentAllocatedSize) / 1_048_576
             note(String(format: "Metal memory allocated by this process: %.0f MB", mb))
         }
+    }
+
+    /// `img` scaled to `w` x `h` with vImage's high-quality (Lanczos) filter.
+    static func downscale(_ img: CGImage, _ w: Int, _ h: Int) -> CGImage {
+        var fmt = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: Unmanaged.passUnretained(CGColorSpace(name: CGColorSpace.sRGB)!),
+                                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), version: 0, decode: nil, renderingIntent: .defaultIntent)
+        var src = vImage_Buffer(), dst = vImage_Buffer()
+        guard vImageBuffer_InitWithCGImage(&src, &fmt, nil, img, vImage_Flags(kvImageNoFlags)) == kvImageNoError else { return img }
+        defer { free(src.data) }
+        guard vImageBuffer_Init(&dst, vImagePixelCount(h), vImagePixelCount(w), 32, vImage_Flags(kvImageNoFlags)) == kvImageNoError else { return img }
+        defer { free(dst.data) }
+        vImageScale_ARGB8888(&src, &dst, nil, vImage_Flags(kvImageHighQualityResampling))
+        var err = kvImageNoError
+        let out = vImageCreateCGImageFromBuffer(&dst, &fmt, nil, nil, vImage_Flags(kvImageNoFlags), &err)
+        return out?.takeRetainedValue() ?? img
     }
 
     /// The site's dusk: its page colour (#0a0e1c) with its blue glow (rgb 76 100 216) behind the middle.
