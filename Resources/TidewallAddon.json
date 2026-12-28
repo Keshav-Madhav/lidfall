@@ -131,7 +131,7 @@
         {
           "key": "startAngle",
           "type": "slider",
-          "label": "Starts below",
+          "label": "Effect starts at",
           "help": "The lid angle where the effect begins.",
           "min": 40,
           "max": 140,

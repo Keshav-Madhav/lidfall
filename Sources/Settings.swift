@@ -12,11 +12,11 @@ enum Effect: String, CaseIterable, Identifiable {
     var about: String {
         switch self {
         case .ghost: return "Your desktop shrinks away, pale and see-through."
-        case .hinge: return "Your desktop zooms in and blurs while the top corners darken."
+        case .hinge: return "Your desktop swells, softens and dims from the top corners."
         case .card: return "Your desktop tips back from the hinge like a card."
-        case .roll: return "Your desktop rolls up from the top like a poster."
+        case .roll: return "Your desktop rolls away from the top down, leaving the dark behind it."
         case .fold: return "Your desktop creases into panels, like a map."
-        case .drain: return "Your desktop sinks under a falling waterline."
+        case .drain: return "Your desktop empties from the top down."
         case .dusk: return "Night falls from the top, with a soft light along the bottom."
         }
     }
@@ -50,7 +50,7 @@ final class Settings: NSObject {
         "stillDelay": 2.0, "softness": 0.65, "shadow": 0.65, "capture": CaptureMode.live.rawValue, "smoothness": "Display",
         "autoUpdate": true,
         // the panel's own, never a Tidewall field
-        "menuBarIcon": false, "governedNoteSeen": false,
+        "menuBarIcon": false, "governedNoteSeen": false, "closeNoteSeen": false,
     ]
 
     /// Called with the key after every change, wherever it came from.
@@ -103,6 +103,13 @@ final class Settings: NSObject {
         writing = false
         onChange.forEach { $0(key) }
     }
+
+    /// Stores a value nobody needs to hear about now (the panel reads it when it next opens).
+    func note(_ key: String, _ value: Any) {
+        writing = true
+        store.set(value, forKey: key)
+        writing = false
+    }
 }
 
 /// One setting as the panel shows it and Tidewall names it. Resources/TidewallAddon.json describes the same settings
@@ -126,7 +133,7 @@ extension Settings {
         Field(key: "softness", label: "Blur", kind: .slider(0...1), help: "How soft your desktop goes as the lid comes down."),
         Field(key: "shadow", label: "Shadow", kind: .slider(0...1), help: "How dark the edges of your desktop get."),
         // Settings: when it plays
-        Field(key: "startAngle", label: "Starts below", kind: .slider(40...140), help: "The lid angle where the effect begins."),
+        Field(key: "startAngle", label: "Effect starts at", kind: .slider(40...140), help: "The lid angle where the effect begins."),
         Field(key: "clearWhenStill", label: "Clear when the lid stops", kind: .toggle,
               help: "Hold the lid still at any angle and your desktop comes back."),
         Field(key: "stillDelay", label: "Clear after", kind: .slider(1...5), help: "How long the lid has to stay still first."),
@@ -170,7 +177,7 @@ extension Settings {
     @discardableResult
     func apply(_ key: String, _ value: Any, panelKeys: Bool = false) -> Bool {
         let isBool = (value as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false
-        if panelKeys, ["menuBarIcon", "governedNoteSeen"].contains(key) {
+        if panelKeys, ["menuBarIcon", "governedNoteSeen", "closeNoteSeen"].contains(key) {
             guard isBool, let b = value as? Bool else { return false }
             set(key, b)
             return true

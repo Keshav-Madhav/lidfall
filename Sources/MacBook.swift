@@ -33,10 +33,10 @@ enum MacBook {
                    center: CGPoint(x: size.width * 0.46, y: size.height * 0.36))
         }
         /// The settings window's view: lower than the panel's, nearer eye level with the screen, so the effect playing on
-        /// it reads at any angle, and the MacBook fills more of the picture. (`-cameraEye x,y,z` tries another eye.)
+        /// it reads at any angle, and the MacBook fills more of the picture. (`-cameraEye " x,y,z"` tries another eye: the space keeps a minus from reading as a flag.)
         static func window(_ size: CGSize) -> Camera {
             var eye = V3(x: -2.35, y: 2.55, z: 5.35)
-            if let s = UserDefaults.standard.string(forKey: "cameraEye")?.split(separator: ",").compactMap({ Double($0) }), s.count == 3 { eye = V3(x: s[0], y: s[1], z: s[2]) }
+            if let s = UserDefaults.standard.string(forKey: "cameraEye")?.split(separator: ",").compactMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), s.count == 3 { eye = V3(x: s[0], y: s[1], z: s[2]) }
             return Camera(eye: eye, target: V3(x: 0.02, y: 0.2, z: -0.06), scale: Double(size.width) * 3.25,
                           center: CGPoint(x: size.width * 0.5, y: size.height * 0.44))
         }
@@ -75,8 +75,10 @@ enum MacBook {
             let s = CGRect(x: side, y: chin, width: W - 2 * side, height: H - top - chin)
             c.saveGState(); c.addPath(rr(s, W * 0.011)); c.clip(); c.interpolationQuality = .high; c.draw(screen, in: s); c.restoreGState()
             let nw = W * 0.1, nh = H * 0.028
-            c.addPath(rr(CGRect(x: W / 2 - nw / 2, y: s.maxY - nh, width: nw, height: nh + 6), nh * 0.45)); c.setFillColor(glass); c.fillPath()
-            c.setFillColor(col(0x10141e)); c.fillEllipse(in: CGRect(x: W / 2 - nh * 0.17, y: s.maxY - nh * 0.62, width: nh * 0.34, height: nh * 0.34))
+            // (a shade lighter than the glass, so it stays when an effect turns the screen black: lost against it, it
+            // came and went, to critics)
+            c.addPath(rr(CGRect(x: W / 2 - nw / 2, y: s.maxY - nh, width: nw, height: nh + 6), nh * 0.45)); c.setFillColor(col(0x12151d)); c.fillPath()
+            c.setFillColor(col(0x232a3a)); c.fillEllipse(in: CGRect(x: W / 2 - nh * 0.17, y: s.maxY - nh * 0.62, width: nh * 0.34, height: nh * 0.34))
             // a faint reflection across the glass
             c.saveGState(); c.addPath(rr(CGRect(x: 0, y: 0, width: W, height: H), W * 0.03)); c.clip()
             lin(c, [(0, col(0xffffff, 0)), (0.58, col(0xffffff, 0)), (0.64, col(0xffffff, 0.06)), (0.8, col(0xffffff, 0))], CGPoint(x: 0, y: 0), CGPoint(x: W, y: H))
@@ -176,8 +178,10 @@ enum MacBook {
             let s = CGRect(x: side, y: chin, width: W - 2 * side, height: H - top - chin)
             c.saveGState(); c.setBlendMode(.clear); c.addPath(rr(s, W * 0.011)); c.fillPath(); c.restoreGState()
             let nw = W * 0.1, nh = H * 0.028
-            c.addPath(rr(CGRect(x: W / 2 - nw / 2, y: s.maxY - nh, width: nw, height: nh + 6), nh * 0.45)); c.setFillColor(glass); c.fillPath()
-            c.setFillColor(col(0x10141e)); c.fillEllipse(in: CGRect(x: W / 2 - nh * 0.17, y: s.maxY - nh * 0.62, width: nh * 0.34, height: nh * 0.34))
+            // (a shade lighter than the glass, so it stays when an effect turns the screen black: lost against it, it
+            // came and went, to critics)
+            c.addPath(rr(CGRect(x: W / 2 - nw / 2, y: s.maxY - nh, width: nw, height: nh + 6), nh * 0.45)); c.setFillColor(col(0x12151d)); c.fillPath()
+            c.setFillColor(col(0x232a3a)); c.fillEllipse(in: CGRect(x: W / 2 - nh * 0.17, y: s.maxY - nh * 0.62, width: nh * 0.34, height: nh * 0.34))
             c.saveGState(); c.addPath(rr(CGRect(x: 0, y: 0, width: W, height: H), W * 0.03)); c.clip()
             lin(c, [(0, col(0xffffff, 0)), (0.58, col(0xffffff, 0)), (0.64, col(0xffffff, 0.06)), (0.8, col(0xffffff, 0))], CGPoint(x: 0, y: 0), CGPoint(x: W, y: H))
             c.restoreGState()

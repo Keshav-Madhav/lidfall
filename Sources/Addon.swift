@@ -203,7 +203,8 @@ final class Addon: NSObject {
     /// The panel's state: Tidewall's, the panel's own settings, and what only the agent knows.
     func postPanel() {
         var info: [String: Any] = ["id": Addon.id, "pid": Int(getpid()), "version": Addon.version, "values": settings.wireValues,
-                                   "governed": governed, "menuBarIcon": settings.menuBarIcon, "governedNoteSeen": settings.bool("governedNoteSeen")]
+                                   "governed": governed, "menuBarIcon": settings.menuBarIcon, "governedNoteSeen": settings.bool("governedNoteSeen"),
+                                   "closeNoteSeen": settings.bool("closeNoteSeen")]
         info.merge(panelExtras()) { a, _ in a }
         DistributedNotificationCenter.default().postNotificationName(Name.panelState, object: nil, userInfo: info, deliverImmediately: true)
     }

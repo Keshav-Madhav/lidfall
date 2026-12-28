@@ -651,6 +651,7 @@ final class Agent: NSObject, NSApplicationDelegate {
                 self.addon.panelOpen = false
                 self.log("[panel] closed")
                 if !self.settings.bool("governedNoteSeen") && self.addon.governed { self.settings.set("governedNoteSeen", true) }
+                if !self.settings.bool("closeNoteSeen") { self.settings.note("closeNoteSeen", true) }   // (the sidebar's "keeps running" note: said once; quietly, so no state goes out as the window closes)
                 self.offMeansGone()
             }
         }

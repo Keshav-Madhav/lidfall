@@ -24,6 +24,7 @@ final class PanelModel: ObservableObject {
     @Published var sensor = true
     @Published var governed = false
     @Published var governedNoteSeen = true
+    @Published var closeNoteSeen = false
     @Published var reduceMotion = false
     @Published var tidewall = "none"                    // none, tidewall, both (what Tidewall's menu does for Lidfall)
     @Published var tidewallInstalled = false
@@ -90,6 +91,7 @@ final class PanelModel: ObservableObject {
         menuBarIcon = info["menuBarIcon"] as? Bool ?? menuBarIcon
         governed = info["governed"] as? Bool ?? governed
         governedNoteSeen = info["governedNoteSeen"] as? Bool ?? governedNoteSeen
+        closeNoteSeen = info["closeNoteSeen"] as? Bool ?? closeNoteSeen
         permitted = info["permitted"] as? Bool ?? permitted
         sensor = info["sensor"] as? Bool ?? sensor
         tidewall = info["tidewall"] as? String ?? tidewall
@@ -222,7 +224,7 @@ private struct Sidebar: View {
             }
             .padding(.horizontal, 10)
             Spacer()
-            if !m.menuBarIcon && m.tidewall == "none" && m.sensor && m.enabled {   // (otherwise the way back is the icon, or Tidewall's menu; off, it isn't news)
+            if !m.menuBarIcon && m.tidewall == "none" && m.sensor && m.enabled && !m.closeNoteSeen {   // (until the window has closed once)   // (otherwise the way back is the icon, or Tidewall's menu; off, it isn't news)
                 Text("Lidfall keeps running when you close this window. Open it again from Spotlight.").font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 22).padding(.bottom, 2)
             }
@@ -324,7 +326,7 @@ private struct EffectPage: View {
             }
             .frame(height: Scene.pointSize.height)                   // (the card as tall as the preview, never taller)
             .padding(.top, note == nil ? 18 : 10)
-            Text("Effects").font(.system(size: 15, weight: .semibold)).padding(.top, note == nil ? 24 : 12)
+            Color.clear.frame(height: note == nil ? 22 : 14)                 // (no heading: "Effect", "Effects" and the card's name competed)
             Tiles(m: m).padding(.top, 10)
         }
         .padding(.horizontal, 32).padding(.top, 54).padding(.bottom, 18)
@@ -419,6 +421,7 @@ private struct Stage: View {
         ZStack(alignment: .topLeading) {
             LinearGradient(colors: [Look2.card, Look2.stage], startPoint: .top, endPoint: .bottom)
             MacBookView(driver: driver, still: m.still).frame(width: Scene.pointSize.width, height: Scene.pointSize.height)
+                .overlay(Look2.stage.opacity(m.enabled ? 0 : 0.45).allowsHitTesting(false))   // (off, the drawing steps back: playing on, it read as broken; a veil, as opacity on the GPU view could stall its close)
                 .accessibilityLabel("Preview of \(m.shown.rawValue): a MacBook closing its lid. Drag it up or down to move the lid.")
             // the dashed lid's label, at its top corner, as the camera puts it
             let at = Scene.startLabel(start: m.startAngle)
@@ -511,7 +514,7 @@ private struct EffectCard: View {
             Spacer(minLength: 18)
             let can = m.enabled && !m.standIn
             if can { Button("Try It") { m.act("try") }.buttonStyle(.borderedProminent).controlSize(.regular).padding(.bottom, 6) }
-            Text(can ? "Plays once. Esc stops it." : !m.enabled ? "Turn Lidfall on to try it here." : m.reduceMotion ? "Try It plays when Reduce Motion is off." : "Try It plays once you allow Screen Recording.")
+            Text(can ? "Plays once. Esc stops it." : !m.enabled ? "Turn Lidfall on to try it." : m.reduceMotion ? "Try It plays when Reduce Motion is off." : "Try It plays once you allow Screen Recording.")
                 .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(18)
@@ -581,11 +584,7 @@ private struct Tile: View {
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(on ? Look2.accent : Color.primary.opacity(hover ? 0.35 : 0.08), lineWidth: on ? 2 : 1))   // (an accent ring under the pointer looked chosen)
                 .overlay(alignment: .topTrailing) {
-                    if e.needsDesktop && !m.permitted {                       // (every effect that waits for the permission)
-                        Image(systemName: "rectangle.dashed.badge.record").font(.system(size: 8, weight: .semibold)).foregroundStyle(Color.white.opacity(0.85))
-                            .padding(3).background(Circle().fill(Color.black.opacity(0.45))).padding(5)
-                            .help("Needs Screen Recording")
-                    }
+                    EmptyView()                                               // (no badges: six alike were noise; the card and the note say it)
                 }
                 .shadow(color: .black.opacity(hover && !on ? 0.2 : 0), radius: 7, y: 4)
                 .offset(y: hover && !on ? -1.5 : 0)
@@ -635,7 +634,7 @@ private struct SettingsPage: View {
                             Segments(selection: m.bind(\.capture, "capture", wire: { $0.rawValue }), options: [(CaptureMode.live, "Live"), (.still, "Still frame")])
                                 .disabled(!m.effect.needsDesktop)
                         }
-                        RowX(label: f("smoothness").label, help: m.smoothness == "60" ? "Always 60 Hz. Uses less power." : "Your display’s own rate when plugged in, 60 Hz on battery.") {
+                        RowX(label: f("smoothness").label, help: m.smoothness == "60" ? "Always 60 Hz." : "Your display’s own rate when plugged in, 60 Hz on battery.") {
                             Segments(selection: m.bind(\.smoothness, "smoothness"), options: [("Display", "Automatic"), ("60", "60 Hz")])
                         }
                     }
@@ -651,7 +650,7 @@ private struct SettingsPage: View {
                                 }
                             }
                         } else {
-                            RowX(label: "In Tidewall", help: "Lidfall opens with Tidewall, and appears in its menu and settings.") {
+                            RowX(label: "Runs with Tidewall", help: "Lidfall opens with Tidewall and appears in its menu and settings.") {
                                 Button("Open Tidewall") { openTidewall(m) }.buttonStyle(SoftButton2())
                             }
                         }
@@ -671,6 +670,7 @@ private struct SettingsPage: View {
                     }
                 }
                 .padding(.top, 22)
+                .frame(maxWidth: 760, alignment: .leading)                    // (a column you can read across: full width, the sliders ran 1,100 pt)
             }
             .padding(.horizontal, 32).padding(.top, 54).padding(.bottom, 28)
         }
@@ -709,7 +709,7 @@ private struct FamilySwitch: ToggleStyle {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.42)
+        .opacity(enabled ? 1 : 0.55)
         .accessibilityElement()
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(on ? "On" : "Off")
@@ -743,7 +743,7 @@ private struct Segments<T: Hashable>: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(white: 0.47).opacity(0.14)))
         .fixedSize()
-        .opacity(enabled ? 1 : 0.42)
+        .opacity(enabled ? 1 : 0.55)
     }
 }
 
