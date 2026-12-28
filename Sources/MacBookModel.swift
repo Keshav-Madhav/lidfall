@@ -1,0 +1,1036 @@
+import AppKit
+import SceneKit
+import simd
+
+/// Lidfall's MacBook in 3D: a 14-inch MacBook Pro (M5) in Space Black, built to Apple's published size, seen from the
+/// front left and a little above, with a lid that turns on its hinge and a screen that takes a live texture. One
+/// SceneKit scene serves the window's preview (an SCNView, drawn only while the lid moves) and the offline renders
+/// (SCNRenderer snapshots) for the site and the review pages.
+///
+/// Every length is in millimetres. Apple's specs: 31.26 cm wide, 22.12 cm deep, 1.55 cm high closed (the feet aside).
+/// Measured off Apple's front image of the 14-inch MacBook Pro M5 (used only to measure, never shipped): the base's
+/// front is 11.3 mm high, so the lid is 3.9 mm with 0.3 mm between them shut; the feet stand 1.5 mm proud. The lid's
+/// face: a 1.9 mm aluminium rim round black glass, the screen 301.6 x 195.9 mm with 5.5 mm of glass at the sides and
+/// 5.6 mm at the top, its top corners continuous curves 4.2 mm long; the notch 36.9 x 6.4 mm, its lower corners
+/// 2.7 mm; the lid's own corners continuous curves 11 mm long (exponent 2.35), which the base shares.
+final class MacBookModel {
+    enum Dim {
+        static let width = 312.6, depth = 221.2
+        static let baseT = 11.3, lidT = 3.9, gap = 0.3, foot = 1.5, footDia = 20.0
+        static let cornerA = 11.0, cornerN = 2.35
+        static let topR = 0.6, bottomR = 2.6
+        static var deckY: Double { foot + baseT }
+        static var front: Double { depth / 2 }
+        static var back: Double { -depth / 2 }
+        // the lid
+        static let lidLen = 217.6, lidFrontR = 0.9, lidBackR = 1.8, rim = 1.9
+        static let screenW = 301.6, screenH = 195.9, bezelTop = 5.6, glassBelow = 3.4
+        static let screenCornerA = 4.2, screenCornerN = 2.3
+        static let notchW = 36.9, notchH = 6.4, notchCornerA = 2.7, notchFillet = 0.45, lensBelow = 1.6
+        // the hinge: shut, the lid lies 0.3 mm over the deck with its top edge flush with the front
+        static let hingeZ = -108.2
+        static var hingeY: Double { deckY - 1.6 }
+        static let lidL0 = 1.0, lidT0 = 1.9          // the lid's bottom end and its screen face, from the axis (its end dips below
+                                                   // the deck's back edge as it opens: no gap to see through at the hinge)
+        // the deck
+        static let pitch = 18.6, keyGap = 2.6, wellMargin = 1.4, wellFromBack = 10.5, wellDepth = 1.25, keyDrop = 0.25
+        static let padW = 130.0, padD = 80.0, padFromFront = 9.0
+        static let scoopHalf = 24.0, scoopEnd = 3.0, scoopBack = 5.5, scoopDown = 4.0, scoopSag = 0.5
+        static let grilleW = 8.8
+    }
+
+    let scene = SCNScene()
+    /// Turns on the hinge: `angle` is the lid's opening, 0 shut, 90 upright.
+    let lid = SCNNode()
+    /// The screen's material: set `screen.diffuse.contents` to an image or an sRGB MTLTexture (a view of the effect's
+    /// target as .bgra8Unorm_srgb), the picture the right way up.
+    let screen: SCNMaterial
+    let cameraNode = SCNNode()
+    /// The lid's own frame: x across, y up its face from its bottom end, z out of the glass.
+    let lidBody = SCNNode()
+    let keyLight = SCNNode()
+    let boxLight = SCNNode()
+    var angle: Double = 110 { didSet { pose() } }
+    /// The keyboard's backlight, 0 off to 1: a warm white through the legends and round the keys' edges.
+    var backlight: Double = 1 { didSet { lightKeys() } }
+    private let keyTop = MacBookModel.pbr(1, 1, 1, metal: 0, rough: 0.58)
+    private let wellFloor = MacBookModel.pbr(0.012, 0.012, 0.014, metal: 0, rough: 0.85)
+    private func lightKeys() {
+        keyTop.emission.intensity = CGFloat(0.78 * backlight)
+        wellFloor.emission.intensity = CGFloat(0.5 * backlight)
+    }
+
+    init(background: Any? = nil) {
+        screen = SCNMaterial()
+        build()
+        lightKeys()
+        if let background { scene.background.contents = background } else { scene.background.contents = NSColor.clear }
+        pose()
+    }
+
+    /// A point on the lid (its own frame: see `lidBody`) where it is now, in the scene.
+    func lidPoint(_ x: Double, _ y: Double, _ z: Double = 0) -> SIMD3<Double> {
+        SIMD3<Double>(lidBody.simdConvertPosition(SIMD3<Float>(Float(x), Float(y), Float(z)), to: nil))
+    }
+
+    private func pose() {
+        lid.eulerAngles = SCNVector3(CGFloat((90 - angle) * .pi / 180), 0, 0)
+    }
+
+    // MARK: camera
+
+    /// The three-quarter view: from the front left (`azimuth` degrees round from straight ahead), `elevation` above the
+    /// deck. Fits the whole MacBook, its lid anywhere from shut to `maxAngle`, into a picture `size` (pixels) with
+    /// `margin` (a fraction of the picture) clear all round, and returns where the MacBook's parts fall.
+    func frame(size: CGSize, azimuth: Double = 34, elevation: Double = 22, distance: Double = 1150, margin: Double = 0.06, marginY: Double? = nil,
+               maxAngle: Double = 130, focus: SIMD3<Double>? = nil, zoom: Double = 1) {
+        let az = azimuth * .pi / 180, el = elevation * .pi / 180
+        let dir = SIMD3(-sin(az) * cos(el), sin(el), cos(az) * cos(el))
+        var target = focus ?? SIMD3(0, 40, -10)
+        let eye = target + dir * distance
+        let pts = focus == nil ? MacBookModel.extent(maxAngle: maxAngle) : []
+        let aspect = Double(size.width / size.height)
+        var fov = 30.0
+        for _ in 0..<8 {
+            let f = simd_normalize(target - eye), r = simd_normalize(simd_cross(f, SIMD3(0, 1, 0))), u = simd_cross(r, f)
+            if pts.isEmpty { break }
+            var lo = SIMD2(Double.infinity, Double.infinity), hi = -lo
+            for p in pts { let d = p - eye, z = simd_dot(d, f); let s = SIMD2(simd_dot(d, r) / z, simd_dot(d, u) / z); lo = simd_min(lo, s); hi = simd_max(hi, s) }
+            let c = (lo + hi) / 2, half = (hi - lo) / 2
+            // aim at the middle of what's seen
+            let dist = simd_length(target - eye)
+            target += (r * c.x + u * c.y) * dist
+            let need = max(half.y / (1 - 2 * (marginY ?? margin)), half.x / aspect / (1 - 2 * margin))
+            fov = 2 * atan(need) * 180 / .pi
+        }
+        if focus != nil { fov = 2 * atan(tan(15 * .pi / 180) / zoom) * 180 / .pi }
+        let cam = cameraNode.camera ?? SCNCamera()
+        cam.fieldOfView = CGFloat(fov)
+        cam.projectionDirection = .vertical
+        cam.zNear = 200
+        cam.zFar = 4000
+        cam.wantsHDR = false
+        cameraNode.camera = cam
+        cameraNode.simdPosition = SIMD3<Float>(eye)
+        cameraNode.simdLook(at: SIMD3<Float>(target), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
+        if cameraNode.parent == nil { scene.rootNode.addChildNode(cameraNode) }
+    }
+
+    /// Every point the MacBook reaches: its base and feet, and its lid's outline (front and back faces) from shut to `maxAngle`.
+    static func extent(maxAngle: Double) -> [SIMD3<Double>] {
+        var pts: [SIMD3<Double>] = []
+        let w = Dim.width / 2, d = Dim.depth / 2
+        for x in [-w, w] { for z in [-d, d] { pts.append(SIMD3(x, 0, z)); pts.append(SIMD3(x, Dim.deckY, z)) } }
+        for a in stride(from: 0.0, through: maxAngle, by: 2) {
+            let t = a * .pi / 180
+            let L = SIMD3(0, sin(t), cos(t)), N = SIMD3(0, -cos(t), sin(t)), axis = SIMD3(0, Dim.hingeY, Dim.hingeZ)
+            for x in [-w, w] { for l in [Dim.lidL0, Dim.lidL0 + Dim.lidLen] { for th in [Dim.lidT0, Dim.lidT0 + Dim.lidT] {
+                pts.append(axis + SIMD3(x, 0, 0) + L * l - N * th)
+            } } }
+        }
+        return pts
+    }
+
+    // MARK: building
+
+    private func build() {
+        let root = scene.rootNode
+        scene.lightingEnvironment.contents = MacBookModel.environment()
+        scene.lightingEnvironment.intensity = 2.2
+        // materials
+        let aluRough = 0.29
+        let alu = MacBookModel.pbr(0.205, 0.207, 0.222, metal: 0.62, rough: aluRough)
+        let aluInner = MacBookModel.pbr(0.17, 0.172, 0.185, metal: 0.55, rough: 0.42)
+        let black = MacBookModel.pbr(0.012, 0.012, 0.014, metal: 0, rough: 0.85)
+        let keySide = MacBookModel.pbr(0.03, 0.03, 0.033, metal: 0, rough: 0.7)
+        keyTop.diffuse.contents = MacBookModel.legends(glow: false)
+        keyTop.emission.contents = MacBookModel.legends(glow: true)
+        MacBookModel.crisp(keyTop.diffuse); MacBookModel.crisp(keyTop.emission)
+        wellFloor.emission.contents = MacBookModel.backlightSpill()
+        MacBookModel.crisp(wellFloor.emission)
+        let pad = MacBookModel.pbr(0.085, 0.086, 0.094, metal: 0.0, rough: 0.24)
+        let rubber = MacBookModel.pbr(0.025, 0.025, 0.027, metal: 0, rough: 0.95)
+        let grille = MacBookModel.pbr(1, 1, 1, metal: 0.62, rough: 0.36)
+        (grille.diffuse.contents, grille.metalness.contents) = MacBookModel.grilleTextures()
+        MacBookModel.crisp(grille.diffuse); MacBookModel.crisp(grille.metalness)
+
+        // the base
+        let base = SCNNode()
+        root.addChildNode(base)
+        let o = Outline.rounded(Dim.width, Dim.depth, a: Dim.cornerA, e: Dim.cornerN, corner: 0.35, straight: 5, dense: { p in
+            p.y < -Dim.depth / 2 + 0.01 && abs(p.x) < Dim.scoopHalf + Dim.scoopEnd + 3   // (the front edge's middle: the scoop)
+        }, denseStep: 0.2)
+        base.addChildNode(node(MacBookModel.baseShell(o), alu))
+        base.addChildNode(node(MacBookModel.deckTop(o), alu))
+        base.addChildNode(node(MacBookModel.baseBottom(o), alu))
+        // the keyboard, in its well
+        let kb = MacBookModel.keyboard()
+        base.addChildNode(node(MacBookModel.hole(kb.well, a: 3.2, depth: Dim.wellDepth, edge: 0.22), aluInner))
+        base.addChildNode(node(MacBookModel.floor(kb.well, a: 3.2, y: Dim.deckY - Dim.wellDepth, uvRect: kb.well), wellFloor))
+        base.addChildNode(node(kb.sides, keySide))
+        base.addChildNode(node(kb.tops, keyTop))
+        // the trackpad: glass, a hair below the deck in its opening
+        let padRect = MacBookModel.padRect
+        base.addChildNode(node(MacBookModel.hole(padRect, a: 6.0, depth: 0.9, edge: 0.15), aluInner))
+        base.addChildNode(node(MacBookModel.floor(padRect, a: 6.0, y: Dim.deckY - 0.9), black))
+        base.addChildNode(node(MacBookModel.slab(padRect.insetBy(dx: 0.32, dy: 0.32), a: 5.7, top: Dim.deckY - 0.06, bottom: Dim.deckY - 0.9, edge: 0.3), pad))
+        // the speaker grilles beside the keys
+        for s in [-1.0, 1.0] {
+            let cx = s * (kb.well.maxX + (Dim.width / 2 - kb.well.maxX) * 0.42)
+            let r = CGRect(x: cx - Dim.grilleW / 2, y: kb.well.minY, width: Dim.grilleW, height: kb.well.height)
+            base.addChildNode(node(MacBookModel.decal(r, y: Dim.deckY + 0.02), grille))
+        }
+        // the feet, and the ports on the sides
+        for x in [-131.0, 131.0] { for z in [-86.0, 86.0] { base.addChildNode(node(MacBookModel.foot(x: x, z: z), rubber)) } }
+        base.addChildNode(node(MacBookModel.ports(), black))
+
+        // the lid
+        lid.simdPosition = SIMD3<Float>(0, Float(Dim.hingeY), Float(Dim.hingeZ))
+        root.addChildNode(lid)
+        let body = lidBody
+        body.simdPosition = SIMD3<Float>(0, Float(Dim.lidL0), Float(-Dim.lidT0))
+        lid.addChildNode(body)
+        let lo = Outline.rounded(Dim.width, Dim.lidLen, a: Dim.cornerA, e: Dim.cornerN, corner: 0.35, straight: 5)
+        let lidOutline = lo.shifted(SIMD2(0, Dim.lidLen / 2))       // (its bottom end at y = 0)
+        body.addChildNode(node(MacBookModel.lidShell(lidOutline), alu))
+        // (unlit, like the screen and its notch: the glass's shine comes from the sheen over all three)
+        let glass = SCNMaterial()
+        glass.lightingModel = .constant
+        glass.diffuse.contents = MacBookModel.glassShade()
+        let glassRing = lidOutline.inset(Dim.rim)
+        body.addChildNode(node(MacBookModel.fan(glassRing, z: 0, uv: true), glass))
+        // the screen: the live picture, cut to its shape (rounded top corners, the notch) by a mask
+        screen.lightingModel = .constant
+        screen.diffuse.contents = NSColor.black
+        screen.multiply.contents = MacBookModel.screenMask()
+        MacBookModel.crisp(screen.multiply)
+        screen.diffuse.mipFilter = .linear
+        screen.diffuse.maxAnisotropy = 16
+        let sx = Dim.screenW / 2, sTop = Dim.lidLen - Dim.bezelTop, sBottom = sTop - Dim.screenH
+        body.addChildNode(node(MacBookModel.quad([SIMD3(-sx, sBottom, 0.05), SIMD3(sx, sBottom, 0.05), SIMD3(sx, sTop, 0.05), SIMD3(-sx, sTop, 0.05)], n: SIMD3(0, 0, 1)), screen))
+        // the camera in the notch
+        let lens = MacBookModel.pbr(0.02, 0.025, 0.05, metal: 0, rough: 0.15)
+        body.addChildNode(node(MacBookModel.disc(c: SIMD3(0, sTop - Dim.lensBelow, 0.07), r: 0.5), lens))
+        // the glass's reflection, over everything on the lid's face
+        let sheen = SCNMaterial()
+        sheen.lightingModel = .physicallyBased
+        sheen.diffuse.contents = NSColor.black
+        sheen.metalness.contents = 0.0
+        sheen.roughness.contents = 0.06
+        sheen.blendMode = .add
+        sheen.writesToDepthBuffer = false
+        let sheenNode = node(MacBookModel.fan(glassRing, z: 0.1, uv: false), sheen)
+        sheenNode.renderingOrder = 10
+        body.addChildNode(sheenNode)
+
+        // light: a soft key from above for the shadows, and the shadow on the table
+        let l = SCNLight()
+        l.type = .directional
+        l.intensity = 260
+        l.color = NSColor(srgbRed: 0.93, green: 0.95, blue: 1, alpha: 1)
+        l.castsShadow = true
+        l.shadowMode = .deferred
+        l.shadowMapSize = CGSize(width: 4096, height: 4096)
+        l.shadowSampleCount = 32
+        l.shadowRadius = 24
+        l.shadowColor = NSColor(white: 0, alpha: 0.45)
+        l.automaticallyAdjustsShadowProjection = false
+        l.maximumShadowDistance = 5000
+        l.orthographicScale = 300
+        l.zNear = 1; l.zFar = 3000
+        l.shadowBias = 2
+        keyLight.light = l
+        keyLight.simdPosition = SIMD3<Float>(-90, 950, 330)
+        keyLight.simdLook(at: SIMD3<Float>(0, 0, -20), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
+        root.addChildNode(keyLight)
+        // a broad soft box close above and behind on the right: its reflection lies across the deck and the lid's back
+        // as a gradient, as a studio light near the subject does (the room alone is too far away to vary across them)
+        let box = SCNLight()
+        box.type = .area
+        box.areaType = .rectangle
+        box.areaExtents = simd_float3(700, 260, 1)
+        box.intensity = 1500
+        box.color = NSColor(srgbRed: 0.9, green: 0.93, blue: 1, alpha: 1)
+        box.drawsArea = false
+        boxLight.light = box
+        boxLight.simdPosition = SIMD3<Float>(260, 520, -620)
+        boxLight.simdLook(at: SIMD3<Float>(0, 0, 0), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
+        root.addChildNode(boxLight)
+        let floor = SCNPlane(width: 3000, height: 3000)
+        let fm = SCNMaterial(); fm.lightingModel = .shadowOnly
+        floor.materials = [fm]
+        let fn = SCNNode(geometry: floor)
+        fn.eulerAngles.x = -.pi / 2
+        root.addChildNode(fn)
+        // a soft dark contact shadow under the base
+        let ao = SCNMaterial()
+        ao.lightingModel = .constant
+        ao.diffuse.contents = MacBookModel.contactShadow()
+        ao.writesToDepthBuffer = false
+        ao.blendMode = .alpha
+        ao.transparent.contents = ao.diffuse.contents
+        ao.transparencyMode = .aOne
+        let aoNode = node(MacBookModel.quad([SIMD3(-190, 0.05, 140), SIMD3(190, 0.05, 140), SIMD3(190, 0.05, -140), SIMD3(-190, 0.05, -140)], n: SIMD3(0, 1, 0), uv: true), ao)
+        aoNode.renderingOrder = 5        // (after the background, which SceneKit draws after the opaque parts)
+        root.addChildNode(aoNode)
+    }
+
+    private func node(_ m: Mesh, _ mat: SCNMaterial) -> SCNNode { SCNNode(geometry: m.geometry(mat)) }
+
+    static func pbr(_ r: Double, _ g: Double, _ b: Double, metal: Double, rough: Double) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .physicallyBased
+        m.diffuse.contents = NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        m.metalness.contents = metal
+        m.roughness.contents = rough
+        return m
+    }
+
+    static func crisp(_ p: SCNMaterialProperty) {
+        p.mipFilter = .linear
+        p.minificationFilter = .linear
+        p.magnificationFilter = .linear
+        p.maxAnisotropy = 16
+        p.wrapS = .clamp; p.wrapT = .clamp
+    }
+
+    // MARK: the base's parts
+
+    /// The base's sides: from the deck's flat (6.5 mm in from the edge) over a 0.6 mm top edge, down the side, round a
+    /// 2.6 mm bottom edge to the underside. The front edge's middle has the thumb scoop: a shallow concave cut 5.5 mm
+    /// into the deck and 4 mm down the front, its ends rounding off over 3 mm.
+    static func baseShell(_ o: Outline) -> Mesh {
+        let top = Dim.deckY, bot = Dim.foot, r1 = Dim.topR, r2 = Dim.bottomR
+        var prof: [ProfilePt] = []
+        for d in stride(from: 6.5, to: r1 + 0.01, by: -0.3) { prof.append(ProfilePt(off: -d, h: top, nOff: 0, nH: 1)) }
+        for k in 0...8 { let f = Double(k) / 8 * .pi / 2; let phi = .pi / 2 - f; prof.append(ProfilePt(off: -r1 + r1 * cos(phi), h: top - r1 + r1 * sin(phi), nOff: cos(phi), nH: sin(phi))) }
+        var y = top - r1 - 0.3
+        while y > top - 4.9 { prof.append(ProfilePt(off: 0, h: y, nOff: 1, nH: 0)); y -= 0.3 }
+        while y > bot + r2 + 0.2 { prof.append(ProfilePt(off: 0, h: y, nOff: 1, nH: 0)); y -= 1.2 }
+        for k in 0...12 { let phi = -Double(k) / 12 * .pi / 2; prof.append(ProfilePt(off: -r2 + r2 * cos(phi), h: bot + r2 + r2 * sin(phi), nOff: cos(phi), nH: sin(phi))) }
+        for d in [3.6, 5.0, 6.5] { prof.append(ProfilePt(off: -d, h: bot, nOff: 0, nH: -1)) }
+        // the scoop, along the front edge's middle (outline y = -depth/2, world z = +depth/2): the profile's stretch from
+        // A (5.5 mm in on the deck) to B (4 mm down the front) laid along a shallow concave cut, point for point by
+        // length; at the ends (3 mm) the profile blends back to the plain edge, so they round off without a step
+        func weight(_ x: Double) -> Double {
+            let ax = abs(x)
+            if ax <= Dim.scoopHalf { return 1 }
+            let t = min(1, (ax - Dim.scoopHalf) / Dim.scoopEnd)
+            return (1 - t * t).squareRoot()
+        }
+        let s = Dim.scoopBack, h = Dim.scoopDown, sag = Dim.scoopSag
+        var zone: [Int] = [], lens: [Double] = [], acc = 0.0
+        for (j, q) in prof.enumerated() {
+            let inZone = (q.h >= top - 1e-6 && -q.off <= s + 1e-6) || (q.off > -r1 - 1e-6 && q.h >= top - h - 1e-6 && q.nH > -0.5)
+            guard inZone else { continue }
+            if let last = zone.last { acc += simd_length(SIMD2(prof[j].off - prof[last].off, prof[j].h - prof[last].h)) }
+            zone.append(j); lens.append(acc)
+        }
+        let A = SIMD2(-s, top), B = SIMD2(0.0, top - h)
+        let chord = B - A, nIn = simd_normalize(SIMD2(chord.y, -chord.x))   // (away from the edge: deeper)
+        let cut: [SIMD2<Double>] = lens.map { l in let t = l / acc; return A + chord * t + nIn * (sag * 4 * t * (1 - t)) }
+        var columns: [[ProfilePt]] = []
+        var numeric = Set<Int>()
+        for (i, p) in o.p.enumerated() {
+            let onFront = o.n[i].y < -0.999 && abs(p.y + Dim.depth / 2) < 0.01
+            let w = onFront ? weight(p.x) : 0
+            guard w > 0 else { columns.append(prof); continue }
+            numeric.insert(i)
+            var col = prof
+            for (k, j) in zone.enumerated() {
+                col[j].off = prof[j].off + (cut[k].x - prof[j].off) * w
+                col[j].h = prof[j].h + (cut[k].y - prof[j].h) * w
+            }
+            columns.append(col)
+        }
+        return band(o, columns, numeric: numeric) { p, n, q in
+            (SIMD3(p.x + n.x * q.off, q.h, -(p.y + n.y * q.off)), SIMD3(n.x * q.nOff, q.nH, -n.y * q.nOff))
+        }
+    }
+
+    /// The deck's flat top: inside the shell's inner ring, with openings for the keyboard and the trackpad.
+    static func deckTop(_ o: Outline) -> Mesh {
+        let ring = o.inset(6.5)
+        let kb = keyboard().well
+        // (the openings' outlines where their rounded edges meet the deck)
+        let holes = [Outline.rect(kb, a: 3.2, e: 2.3).inset(-0.22), Outline.rect(padRect, a: 6.0, e: 2.3).inset(-0.15)]
+        return Triangulate.withHoles(outer: ring.p.map { SIMD2($0.x, -$0.y) }, holes: holes.map { $0.p }, y: Dim.deckY, up: true)
+    }
+
+    static func baseBottom(_ o: Outline) -> Mesh {
+        let ring = o.inset(6.5)
+        return fan(ring.p.map { SIMD3($0.x, Dim.foot, -$0.y) }, n: SIMD3(0, -1, 0))
+    }
+
+    /// The trackpad's opening, in world x and z (CGRect: x, y = z).
+    static var padRect: CGRect {
+        CGRect(x: -Dim.padW / 2, y: Dim.front - Dim.padFromFront - Dim.padD, width: Dim.padW, height: Dim.padD)
+    }
+
+    /// An opening's walls: from the deck over a small rounded edge, straight down `depth`. `r` in world x, z.
+    static func hole(_ r: CGRect, a: Double, depth: Double, edge: Double) -> Mesh {
+        let o = Outline.rect(r, a: a, e: 2.3)
+        var prof: [ProfilePt] = []
+        for k in 0...5 { let phi = Double(k) / 5 * .pi / 2; prof.append(ProfilePt(off: edge - edge * sin(phi), h: Dim.deckY - edge + edge * cos(phi), nOff: -sin(phi), nH: cos(phi))) }
+        prof.append(ProfilePt(off: 0, h: Dim.deckY - depth, nOff: -1, nH: 0))
+        return band(o, Array(repeating: prof, count: o.p.count), numeric: []) { p, n, q in
+            (SIMD3(p.x + n.x * q.off, q.h, p.y + n.y * q.off), SIMD3(n.x * q.nOff, q.nH, n.y * q.nOff))
+        }
+    }
+
+    static func floor(_ r: CGRect, a: Double, y: Double, uvRect: CGRect? = nil) -> Mesh {
+        var m = fan(Outline.rect(r, a: a, e: 2.3).p.map { SIMD3($0.x, y, $0.y) }, n: SIMD3(0, 1, 0))
+        if let u = uvRect { for k in m.p.indices { m.t[k] = SIMD2<Float>(Float((Double(m.p[k].x) - u.minX) / u.width), Float((Double(m.p[k].z) - u.minY) / u.height)) } }
+        return m
+    }
+
+    /// A rounded slab (a key, the trackpad): a flat top, a rounded top edge, straight sides down to `bottom`.
+    static func slab(_ r: CGRect, a: Double, top: Double, bottom: Double, edge: Double, uv: ((Double, Double) -> SIMD2<Double>)? = nil, split: Bool = false) -> Mesh {
+        let parts = slabParts(r, a: a, top: top, bottom: bottom, edge: edge, uv: uv)
+        return parts.sides.merged(with: parts.top)
+    }
+
+    static func slabParts(_ r: CGRect, a: Double, top: Double, bottom: Double, edge: Double, uv: ((Double, Double) -> SIMD2<Double>)? = nil, cornerStep: Double = 0.35) -> (sides: Mesh, top: Mesh) {
+        let o = Outline.rect(r, a: a, e: 2.3, corner: cornerStep)
+        var prof: [ProfilePt] = []
+        let steps = 5
+        for k in 0...steps { let phi = .pi / 2 - Double(k) / Double(steps) * .pi / 2; prof.append(ProfilePt(off: -edge + edge * cos(phi), h: top - edge + edge * sin(phi), nOff: cos(phi), nH: sin(phi))) }
+        prof.append(ProfilePt(off: 0, h: bottom, nOff: 1, nH: 0))
+        let sides = band(o, Array(repeating: prof, count: o.p.count), numeric: []) { p, n, q in
+            (SIMD3(p.x + n.x * q.off, q.h, p.y + n.y * q.off), SIMD3(n.x * q.nOff, q.nH, n.y * q.nOff))
+        }
+        let ring = o.inset(edge).p.map { SIMD3($0.x, top, $0.y) }
+        var t = fan(ring, n: SIMD3(0, 1, 0))
+        if let uv { for k in t.p.indices { t.t[k] = SIMD2<Float>(uv(Double(t.p[k].x), Double(t.p[k].z))) } }
+        return (sides, t)
+    }
+
+    /// A flat rectangle on the deck (`r` in world x, z), its texture the right way round seen from the front.
+    static func decal(_ r: CGRect, y: Double) -> Mesh {
+        quad([SIMD3(r.minX, y, r.maxY), SIMD3(r.maxX, y, r.maxY), SIMD3(r.maxX, y, r.minY), SIMD3(r.minX, y, r.minY)], n: SIMD3(0, 1, 0), uv: true)
+    }
+
+    static func foot(x: Double, z: Double) -> Mesh {
+        let r = Dim.footDia / 2, h = Dim.foot
+        let o = Outline.circle(r: r, step: 0.6)
+        var prof: [ProfilePt] = [ProfilePt(off: 0, h: h + 0.2, nOff: 1, nH: 0), ProfilePt(off: 0, h: 0.7, nOff: 1, nH: 0)]
+        for k in 1...6 { let phi = -Double(k) / 6 * .pi / 2; prof.append(ProfilePt(off: -0.7 + 0.7 * cos(phi), h: 0.7 + 0.7 * sin(phi), nOff: cos(phi), nH: sin(phi))) }
+        var m = band(o, Array(repeating: prof, count: o.p.count), numeric: []) { p, n, q in
+            (SIMD3(x + p.x + n.x * q.off, q.h, z + p.y + n.y * q.off), SIMD3(n.x * q.nOff, q.nH, n.y * q.nOff))
+        }
+        m = m.merged(with: fan(o.inset(0.7).p.map { SIMD3(x + $0.x, 0, z + $0.y) }, n: SIMD3(0, -1, 0)))
+        return m
+    }
+
+    /// The ports: left, MagSafe 3, two Thunderbolt, the headphone jack; right, HDMI, Thunderbolt, the SD card slot.
+    static func ports() -> Mesh {
+        var m = Mesh()
+        let yc = Dim.foot + Dim.baseT * 0.53, b = Dim.back
+        func slot(_ side: Double, _ zc: Double, _ len: Double, _ h: Double, _ a: Double) {
+            let r = CGRect(x: zc - len / 2, y: yc - h / 2, width: len, height: h)
+            let o = Outline.rect(r, a: a, e: 2.0, corner: 0.2)
+            let x = side * (Dim.width / 2 + 0.02)
+            m = m.merged(with: fan(o.p.map { SIMD3(x, $0.y, $0.x) }, n: SIMD3(side, 0, 0)))
+        }
+        slot(-1, b + 26, 13.2, 3.0, 1.49); slot(-1, b + 44, 8.6, 3.0, 1.2); slot(-1, b + 58.5, 8.6, 3.0, 1.2); slot(-1, b + 79, 3.7, 3.7, 1.84)
+        slot(1, b + 27, 14.2, 4.4, 1.0); slot(1, b + 46, 8.6, 3.0, 1.2); slot(1, b + 76, 24.5, 2.3, 0.8)
+        return m
+    }
+
+    // MARK: the keyboard
+
+    struct Keyboard { var well: CGRect; var sides: Mesh; var tops: Mesh }
+    private static var keyboardCache: Keyboard?
+
+    /// The US keyboard of the 14-inch MacBook Pro: six rows on an 18.6 mm pitch, keys 16 mm across with rounded
+    /// corners, a full-height function row with Touch ID, the inverted-T arrows. Every key is one mesh (sides, and tops
+    /// whose texture carries the legends).
+    static func keyboard() -> Keyboard {
+        if let k = keyboardCache { return k }
+        let keys = keyLayout()
+        let kx0 = keys.map { $0.r.minX }.min()!, kx1 = keys.map { $0.r.maxX }.max()!
+        let kz0 = keys.map { $0.r.minY }.min()!, kz1 = keys.map { $0.r.maxY }.max()!
+        let well = CGRect(x: kx0 - Dim.wellMargin, y: kz0 - Dim.wellMargin, width: kx1 - kx0 + 2 * Dim.wellMargin, height: kz1 - kz0 + 2 * Dim.wellMargin)
+        var sides = Mesh(), tops = Mesh()
+        let top = Dim.deckY - Dim.keyDrop, bottom = Dim.deckY - Dim.wellDepth
+        for k in keys {
+            let p = slabParts(k.r, a: 2.1, top: top, bottom: bottom, edge: 0.45, uv: { x, z in SIMD2((x - kx0) / (kx1 - kx0), (z - kz0) / (kz1 - kz0)) }, cornerStep: 0.45)
+            sides = sides.merged(with: p.sides); tops = tops.merged(with: p.top)
+        }
+        let k = Keyboard(well: well, sides: sides, tops: tops)
+        keyboardCache = k
+        return k
+    }
+
+    enum Legend { case none, center(String), two(String, String), word(String, String?, Bool), icon(Int) }
+    struct Key { var r: CGRect; var legend: Legend }
+
+    static func keyLayout() -> [Key] {
+        let p = Dim.pitch, g = Dim.keyGap
+        let gridX = -14.5 * p / 2
+        let gridZ = Dim.back + Dim.wellFromBack + Dim.wellMargin - g / 2
+        var keys: [Key] = []
+        func row(_ r: Int, _ items: [(Double, Legend)]) {
+            var u = 0.0
+            for (w, l) in items {
+                keys.append(Key(r: CGRect(x: gridX + u * p + g / 2, y: gridZ + Double(r) * p + g / 2, width: w * p - g, height: p - g), legend: l))
+                u += w
+            }
+        }
+        var f: [(Double, Legend)] = [(1.5, .word("esc", nil, true))]
+        for i in 1...12 { f.append((1, .icon(i))) }
+        f.append((1, .none))
+        row(0, f)
+        let nums: [(String, String)] = [("~", "`"), ("!", "1"), ("@", "2"), ("#", "3"), ("$", "4"), ("%", "5"), ("^", "6"), ("&", "7"), ("*", "8"), ("(", "9"), (")", "0"), ("_", "–"), ("+", "=")]
+        row(1, nums.map { (1, .two($0.0, $0.1)) } + [(1.5, .word("delete", nil, false))])
+        row(2, [(1.5, .word("tab", nil, true))] + "QWERTYUIOP".map { (1, .center(String($0))) } + [(1, .two("{", "[")), (1, .two("}", "]")), (1, .two("|", "\\"))])
+        row(3, [(1.75, .word("caps lock", nil, true))] + "ASDFGHJKL".map { (1, .center(String($0))) } + [(1, .two(":", ";")), (1, .two("\"", "'")), (1.75, .word("return", nil, false))])
+        row(4, [(2.25, .word("shift", "⇧", true))] + "ZXCVBNM".map { (1, .center(String($0))) } + [(1, .two("<", ",")), (1, .two(">", ".")), (1, .two("?", "/")), (2.25, .word("shift", "⇧", false))])
+        row(5, [(1, .word("fn", "globe", true)), (1, .word("control", "⌃", true)), (1, .word("option", "⌥", true)), (1.25, .word("command", "⌘", true)),
+                (5, .none), (1.25, .word("command", "⌘", false)), (1, .word("option", "⌥", false))])
+        // the inverted T
+        let z5 = gridZ + 5 * p, half = p / 2
+        let ax = gridX + 11.5 * p
+        keys.append(Key(r: CGRect(x: ax + g / 2, y: z5 + half + 0.45, width: p - g, height: half - 0.45 - g / 2), legend: .center("◀")))
+        keys.append(Key(r: CGRect(x: ax + p + g / 2, y: z5 + g / 2, width: p - g, height: half - 0.45 - g / 2), legend: .center("▲")))
+        keys.append(Key(r: CGRect(x: ax + p + g / 2, y: z5 + half + 0.45, width: p - g, height: half - 0.45 - g / 2), legend: .center("▼")))
+        keys.append(Key(r: CGRect(x: ax + 2 * p + g / 2, y: z5 + half + 0.45, width: p - g, height: half - 0.45 - g / 2), legend: .center("▶")))
+        return keys
+    }
+
+    /// The key tops' picture: black, the legends a light grey (unlit), laid out as the keys are, 14 pixels a millimetre.
+    static func legends(glow: Bool) -> CGImage {
+        let keys = keyLayout()
+        let kx0 = keys.map { $0.r.minX }.min()!, kx1 = keys.map { $0.r.maxX }.max()!
+        let kz0 = keys.map { $0.r.minY }.min()!, kz1 = keys.map { $0.r.maxY }.max()!
+        let s = 14.0
+        let W = Int((kx1 - kx0) * s), H = Int((kz1 - kz0) * s)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        // (lit: the legends' light alone, warm white on black, for the emission; unlit: the key's black and its grey ink)
+        c.setFillColor(glow ? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1) : CGColor(srgbRed: 0.034, green: 0.034, blue: 0.037, alpha: 1))
+        c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1)        // y down, as z runs toward the front
+        let ns = NSGraphicsContext(cgContext: c, flipped: true)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ns
+        let ink = glow ? NSColor(srgbRed: 1.0, green: 0.9, blue: 0.76, alpha: 1) : NSColor(srgbRed: 0.6, green: 0.6, blue: 0.61, alpha: 1)
+        func font(_ mm: Double, _ weight: NSFont.Weight = .regular) -> NSFont {
+            let size = CGFloat(mm * s)
+            return NSFont(name: weight == .regular ? "HelveticaNeue" : "HelveticaNeue-Medium", size: size) ?? .systemFont(ofSize: size, weight: weight)
+        }
+        func text(_ t: String, _ f: NSFont, at p: CGPoint, align: Int) {      // align: -1 left, 0 centre, 1 right (p: baseline point)
+            let a = NSAttributedString(string: t, attributes: [.font: f, .foregroundColor: ink])
+            let w = a.size().width
+            let x = align < 0 ? p.x : align == 0 ? p.x - w / 2 : p.x - w
+            a.draw(at: CGPoint(x: x, y: p.y - f.ascender))
+        }
+        for k in keys {
+            let r = CGRect(x: (k.r.minX - kx0) * s, y: (k.r.minY - kz0) * s, width: k.r.width * s, height: k.r.height * s)
+            let pad = 1.6 * s
+            switch k.legend {
+            case .none: break
+            case .center(let t):
+                let f = font(t.count == 1 && t.unicodeScalars.first!.value < 128 ? 3.9 : 2.6)
+                text(t, f, at: CGPoint(x: r.midX, y: r.midY + f.capHeight / 2), align: 0)
+            case .two(let a, let b):
+                let f = font(3.1)
+                text(a, f, at: CGPoint(x: r.midX, y: r.midY - 0.55 * s), align: 0)
+                text(b, f, at: CGPoint(x: r.midX, y: r.midY + 0.55 * s + f.capHeight), align: 0)
+            case .word(let w, let sym, let left):
+                let f = font(2.05)
+                if sym == "globe" {        // (fn: the word at the top right, the globe at the bottom left)
+                    text(w, f, at: CGPoint(x: r.maxX - pad, y: r.minY + pad + f.capHeight), align: 1)
+                    globe(c, CGPoint(x: r.minX + pad + 1.3 * s, y: r.maxY - pad - 1.3 * s), 1.3 * s, ink)
+                    break
+                }
+                text(w, f, at: CGPoint(x: left ? r.minX + pad : r.maxX - pad, y: r.maxY - pad), align: left ? -1 : 1)
+                if let sym { let fs = font(3.0); text(sym, fs, at: CGPoint(x: left ? r.maxX - pad : r.minX + pad, y: r.minY + pad + fs.capHeight), align: left ? 1 : -1) }
+                if w == "caps lock" && !glow { c.setFillColor(CGColor(srgbRed: 0.2, green: 0.2, blue: 0.21, alpha: 1)); c.fillEllipse(in: CGRect(x: r.minX + pad, y: r.minY + pad, width: 1.1 * s, height: 1.1 * s)) }
+            case .icon(let i): icon(c, i, CGPoint(x: r.midX, y: r.midY - 0.9 * s), s, ink)
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return c.makeImage()!
+    }
+
+    /// The backlight's spill: light escaping round each key into the gaps, a soft warm halo on the well's floor (the keys
+    /// themselves cover the middle). Laid over the well, 10 pixels a millimetre.
+    static func backlightSpill() -> CGImage {
+        let well = keyboard().well, s = 10.0
+        let W = Int(well.width * s), H = Int(well.height * s)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1)
+        // round each key, light fading over 1.5 mm from its edge into the gaps (more where two keys' light meets)
+        for k in keyLayout() {
+            for i in 0..<12 {
+                let g = 1.5 * Double(i) / 11
+                let r = CGRect(x: (k.r.minX - well.minX - g) * s, y: (k.r.minY - well.minY - g) * s, width: (k.r.width + 2 * g) * s, height: (k.r.height + 2 * g) * s)
+                c.setFillColor(CGColor(srgbRed: 1.0, green: 0.9, blue: 0.78, alpha: 0.075))
+                c.addPath(CGPath(roundedRect: r, cornerWidth: (2.0 + g) * s, cornerHeight: (2.0 + g) * s, transform: nil)); c.fillPath()
+            }
+        }
+        return c.makeImage()!
+    }
+
+    private static func globe(_ c: CGContext, _ p: CGPoint, _ r: Double, _ ink: NSColor) {
+        c.setStrokeColor(ink.cgColor); c.setLineWidth(0.13 * r * 1.6)
+        c.strokeEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
+        c.strokeEllipse(in: CGRect(x: p.x - r * 0.45, y: p.y - r, width: r * 0.9, height: 2 * r))
+        c.move(to: CGPoint(x: p.x - r, y: p.y)); c.addLine(to: CGPoint(x: p.x + r, y: p.y)); c.strokePath()
+    }
+
+    /// The function row's pictures, drawn small: brightness down and up, Mission Control, Spotlight, Dictation, Do Not
+    /// Disturb, back, play, forward, mute, volume down and up.
+    private static func icon(_ c: CGContext, _ i: Int, _ p: CGPoint, _ s: Double, _ ink: NSColor) {
+        c.saveGState()
+        c.setStrokeColor(ink.cgColor); c.setFillColor(ink.cgColor)
+        c.setLineWidth(0.28 * s); c.setLineCap(.round); c.setLineJoin(.round)
+        let u = s   // a millimetre
+        switch i {
+        case 1, 2:
+            let r = (i == 1 ? 0.75 : 0.9) * u, ray = (i == 1 ? 0.45 : 0.75) * u
+            c.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
+            for k in 0..<8 { let a = Double(k) * .pi / 4; c.move(to: CGPoint(x: p.x + cos(a) * (r + 0.45 * u), y: p.y + sin(a) * (r + 0.45 * u))); c.addLine(to: CGPoint(x: p.x + cos(a) * (r + 0.45 * u + ray), y: p.y + sin(a) * (r + 0.45 * u + ray))) }
+            c.strokePath()
+        case 3:
+            c.setLineWidth(0.22 * u)
+            for (dx, dy, w, h) in [(-1.9, -1.3, 1.6, 1.1), (0.3, -1.3, 1.6, 1.1), (-1.9, 0.2, 3.8, 1.1)] { c.stroke(CGRect(x: p.x + dx * u, y: p.y + dy * u, width: w * u, height: h * u)) }
+        case 4:
+            c.strokeEllipse(in: CGRect(x: p.x - 1.2 * u, y: p.y - 1.3 * u, width: 1.9 * u, height: 1.9 * u))
+            c.move(to: CGPoint(x: p.x + 0.45 * u, y: p.y + 0.4 * u)); c.addLine(to: CGPoint(x: p.x + 1.3 * u, y: p.y + 1.3 * u)); c.strokePath()
+        case 5:
+            c.addPath(CGPath(roundedRect: CGRect(x: p.x - 0.55 * u, y: p.y - 1.5 * u, width: 1.1 * u, height: 2.0 * u), cornerWidth: 0.55 * u, cornerHeight: 0.55 * u, transform: nil)); c.fillPath()
+            c.addArc(center: CGPoint(x: p.x, y: p.y - 0.2 * u), radius: 1.05 * u, startAngle: 0, endAngle: .pi, clockwise: false); c.strokePath()
+            c.move(to: CGPoint(x: p.x, y: p.y + 0.85 * u)); c.addLine(to: CGPoint(x: p.x, y: p.y + 1.4 * u)); c.strokePath()
+        case 6:
+            let m = CGMutablePath()
+            m.addArc(center: p, radius: 1.3 * u, startAngle: 0, endAngle: 2 * .pi, clockwise: false)
+            m.addArc(center: CGPoint(x: p.x + 0.75 * u, y: p.y - 0.55 * u), radius: 1.1 * u, startAngle: 0, endAngle: 2 * .pi, clockwise: false)
+            c.addPath(m); c.fillPath(using: .evenOdd)
+        case 7, 9:
+            let d: Double = i == 7 ? -1 : 1
+            for k in 0..<2 { let x0 = p.x + d * (Double(k) * 1.1 - 1.1) * u
+                c.move(to: CGPoint(x: x0, y: p.y - 0.8 * u)); c.addLine(to: CGPoint(x: x0 + d * 1.1 * u, y: p.y)); c.addLine(to: CGPoint(x: x0, y: p.y + 0.8 * u)); c.closePath() }
+            c.fillPath()
+        case 8:
+            c.move(to: CGPoint(x: p.x - 1.5 * u, y: p.y - 0.8 * u)); c.addLine(to: CGPoint(x: p.x - 0.3 * u, y: p.y)); c.addLine(to: CGPoint(x: p.x - 1.5 * u, y: p.y + 0.8 * u)); c.closePath(); c.fillPath()
+            c.fill(CGRect(x: p.x + 0.2 * u, y: p.y - 0.8 * u, width: 0.4 * u, height: 1.6 * u)); c.fill(CGRect(x: p.x + 0.9 * u, y: p.y - 0.8 * u, width: 0.4 * u, height: 1.6 * u))
+        default:
+            // a speaker, and its waves
+            let x0 = p.x - 1.4 * u
+            c.move(to: CGPoint(x: x0, y: p.y - 0.45 * u)); c.addLine(to: CGPoint(x: x0 + 0.55 * u, y: p.y - 0.45 * u)); c.addLine(to: CGPoint(x: x0 + 1.25 * u, y: p.y - 1.05 * u))
+            c.addLine(to: CGPoint(x: x0 + 1.25 * u, y: p.y + 1.05 * u)); c.addLine(to: CGPoint(x: x0 + 0.55 * u, y: p.y + 0.45 * u)); c.addLine(to: CGPoint(x: x0, y: p.y + 0.45 * u)); c.closePath(); c.fillPath()
+            let waves = i == 10 ? 0 : i == 11 ? 1 : 3
+            c.setLineWidth(0.22 * u)
+            for k in 0..<waves { c.addArc(center: CGPoint(x: x0 + 1.3 * u, y: p.y), radius: (0.6 + Double(k) * 0.55) * u, startAngle: -.pi / 3.2, endAngle: .pi / 3.2, clockwise: false); c.strokePath() }
+        }
+        c.restoreGState()
+    }
+
+    // MARK: the lid's parts
+
+    /// The lid's shell: the rim round the glass (flat 1 mm, then a 0.9 mm edge), its sides, a 1.8 mm edge to its back.
+    static func lidShell(_ o: Outline) -> Mesh {
+        let t = Dim.lidT, rf = Dim.lidFrontR, rb = Dim.lidBackR
+        var prof: [ProfilePt] = [ProfilePt(off: -Dim.rim, h: 0, nOff: 0, nH: 1), ProfilePt(off: -1.4, h: 0, nOff: 0, nH: 1)]
+        for k in 0...7 { let phi = .pi / 2 - Double(k) / 7 * .pi / 2; prof.append(ProfilePt(off: -rf + rf * cos(phi), h: -rf + rf * sin(phi), nOff: cos(phi), nH: sin(phi))) }
+        prof.append(ProfilePt(off: 0, h: -(t - rb), nOff: 1, nH: 0))
+        for k in 0...10 { let phi = -Double(k) / 10 * .pi / 2; prof.append(ProfilePt(off: -rb + rb * cos(phi), h: -(t - rb) + rb * sin(phi), nOff: cos(phi), nH: sin(phi))) }
+        for d in [2.6, 4.0, 6.0] { prof.append(ProfilePt(off: -d, h: -t, nOff: 0, nH: -1)) }
+        var m = band(o, Array(repeating: prof, count: o.p.count), numeric: []) { p, n, q in
+            (SIMD3(p.x + n.x * q.off, p.y + n.y * q.off, q.h), SIMD3(n.x * q.nOff, n.y * q.nOff, q.nH))
+        }
+        m = m.merged(with: fan(o.inset(6.0).p.map { SIMD3($0.x, $0.y, -t) }, n: SIMD3(0, 0, -1)))
+        return m
+    }
+
+    /// The black glass: pure black round the screen; below it, from 3.4 mm under the screen to the hinge, the darker
+    /// grey of the hinge's cover seen through it, as Apple's picture shows.
+    static func glassShade() -> CGImage {
+        let H = 1024
+        let c = CGContext(data: nil, width: 4, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let chinTop = Dim.bezelTop + Dim.screenH + Dim.glassBelow          // from the lid's top
+        for row in 0..<H {
+            let fromTop = (Double(row) + 0.5) / Double(H) * Dim.lidLen
+            var v = 0.006
+            if fromTop > chinTop { let t = min(1, (fromTop - chinTop) / (Dim.lidLen - chinTop)); v = 0.075 - 0.05 * t }
+            c.setFillColor(CGColor(srgbRed: v, green: v, blue: v * 1.04, alpha: 1))
+            c.fill(CGRect(x: 0, y: H - row - 1, width: 4, height: 1))
+        }
+        return c.makeImage()!
+    }
+
+    /// The screen's shape, white on black: its top corners rounded, the notch with its lower corners rounded and its top
+    /// corners flared into the glass. 4096 pixels across (13.6 a millimetre).
+    static func screenMask() -> CGImage {
+        let W = 4096, H = Int((4096 * Dim.screenH / Dim.screenW).rounded())
+        let k = Double(W) / Dim.screenW
+        let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        c.setFillColor(gray: 0, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: k, y: -k)          // millimetres, y down from the screen's top left
+        let w = Dim.screenW, h = Dim.screenH
+        let path = CGMutablePath()
+        func corner(_ cx: Double, _ cy: Double, _ a: Double, _ e: Double, _ from: Double, _ to: Double) {
+            for i in 0...48 { let th = from + (to - from) * Double(i) / 48; let co = cos(th), si = sin(th)
+                path.addLine(to: CGPoint(x: cx + a * (co < 0 ? -1 : 1) * pow(abs(co), 2 / e), y: cy + a * (si < 0 ? -1 : 1) * pow(abs(si), 2 / e))) }
+        }
+        let a = Dim.screenCornerA, e = Dim.screenCornerN, nw = Dim.notchW / 2, nh = Dim.notchH, na = Dim.notchCornerA, fl = Dim.notchFillet
+        path.move(to: CGPoint(x: 0, y: h))
+        path.addLine(to: CGPoint(x: 0, y: a))
+        corner(a, a, a, e, .pi, 1.5 * .pi)                                   // top left (y down: angles run the other way)
+        path.addLine(to: CGPoint(x: w / 2 - nw - fl, y: 0))
+        path.addArc(center: CGPoint(x: w / 2 - nw - fl, y: fl), radius: fl, startAngle: -.pi / 2, endAngle: 0, clockwise: false)
+        path.addLine(to: CGPoint(x: w / 2 - nw, y: nh - na))
+        corner(w / 2 - nw + na, nh - na, na, e, .pi, .pi / 2)
+        path.addLine(to: CGPoint(x: w / 2 + nw - na, y: nh))
+        corner(w / 2 + nw - na, nh - na, na, e, .pi / 2, 0)
+        path.addLine(to: CGPoint(x: w / 2 + nw, y: fl))
+        path.addArc(center: CGPoint(x: w / 2 + nw + fl, y: fl), radius: fl, startAngle: .pi, endAngle: 1.5 * .pi, clockwise: false)
+        path.addLine(to: CGPoint(x: w - a, y: 0))
+        corner(w - a, a, a, e, 1.5 * .pi, 2 * .pi)
+        path.addLine(to: CGPoint(x: w, y: h))
+        path.closeSubpath()
+        c.addPath(path)
+        c.setFillColor(gray: 1, alpha: 1)
+        c.fillPath()
+        return c.makeImage()!
+    }
+
+    /// The grille: rows of 0.55 mm holes, 0.95 mm apart, offset row to row; the aluminium's own colour round them.
+    static func grilleTextures() -> (CGImage, CGImage) {
+        let s = 24.0, W = Int(Dim.grilleW * s), H = Int(keyboard().well.height * s)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        func make(_ bg: Double, _ hole: Double) -> CGImage {
+            let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.setFillColor(CGColor(srgbRed: bg, green: bg * 1.01, blue: bg * 1.083, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            c.setFillColor(CGColor(srgbRed: hole, green: hole, blue: hole, alpha: 1))
+            let pitch = 0.95, r = 0.275
+            var row = 0
+            var y = 1.2
+            while y < Double(H) / s - 1.2 {
+                var x = 0.9 + (row % 2 == 0 ? 0 : pitch / 2)
+                while x < Dim.grilleW - 0.85 { c.fillEllipse(in: CGRect(x: (x - r) * s, y: (y - r) * s, width: 2 * r * s, height: 2 * r * s)); x += pitch }
+                y += pitch * 0.866; row += 1
+            }
+            return c.makeImage()!
+        }
+        // (metalness as a grey image: the aluminium's 0.62 round the holes, 0 in them)
+        return (make(0.205, 0.008), make(0.62, 0))
+    }
+
+    /// A soft shadow where the base meets the table: the footprint, blurred.
+    static func contactShadow() -> CGImage {
+        let k = 2.0, W = Int(380 * k), H = Int(280 * k)      // 380 x 280 mm
+        let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        func layer(_ grow: Double, _ alpha: Double) {
+            let w = Dim.width + 2 * grow, d = Dim.depth + 2 * grow
+            let r = CGRect(x: (Double(W) - w * k) / 2, y: (Double(H) - d * k) / 2, width: w * k, height: d * k)
+            let rad = max(1, (Dim.cornerA * 0.8 + grow) * k)
+            c.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0.01, alpha: alpha))
+            c.addPath(CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil)); c.fillPath()
+        }
+        // a wide soft falloff, then a tight dark core right at the edge (the 1.5 mm gap under the base)
+        for i in 0..<30 { let t = Double(i) / 29; layer(2 + 34 * (1 - t), 0.028) }
+        for i in 0..<12 { let t = Double(i) / 11; layer(-4 + 6.5 * (1 - t), 0.09) }
+        return c.makeImage()!
+    }
+
+    /// The studio: a dim blue-black room, a broad soft box overhead, a long soft strip behind on the right (the deck's
+    /// sheen and the edges' highlights), a soft panel in front on the right (the glass's reflection), and a dark floor.
+    static func environment() -> CGImage {
+        let W = 2048, H = 1024
+        var px = [UInt8](repeating: 255, count: W * H * 4)
+        func box(_ d: SIMD3<Double>, center: SIMD3<Double>, halfW: Double, halfH: Double, soft: Double) -> Double {
+            // a rectangle on the sphere around `center`, in angles; soft edges
+            let c = simd_normalize(center)
+            let right = simd_normalize(simd_cross(SIMD3(0, 1, 0), c).x == 0 && simd_cross(SIMD3(0, 1, 0), c).z == 0 ? SIMD3(1, 0, 0) : simd_cross(SIMD3(0, 1, 0), c))
+            let up = simd_cross(c, right)
+            let dc = simd_dot(d, c)
+            if dc <= 0 { return 0 }
+            let x = atan2(simd_dot(d, right), dc), y = atan2(simd_dot(d, up), dc)
+            func edge(_ v: Double, _ h: Double) -> Double { let t = (h - abs(v)) / soft; return t >= 1 ? 1 : t <= -1 ? 0 : 0.5 + 0.5 * sin(t * .pi / 2) }
+            return edge(x, halfW) * edge(y, halfH)
+        }
+        func toSRGB(_ v: Double) -> UInt8 { let c = max(0, min(1, v)); let s = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055; return UInt8((s * 255).rounded()) }
+        for row in 0..<H {
+            let lat = .pi / 2 - .pi * (Double(row) + 0.5) / Double(H)
+            for col in 0..<W {
+                let phi = 2 * .pi * (Double(col) + 0.5) / Double(W)
+                let d = SIMD3(cos(phi) * cos(lat), sin(lat), sin(phi) * cos(lat))
+                // the room: dark navy, lighter toward the horizon, a dark floor
+                var c: SIMD3<Double>
+                if d.y >= 0 { let t = pow(1 - d.y, 3); c = SIMD3(0.010, 0.013, 0.026) + SIMD3(0.020, 0.026, 0.055) * t }
+                else { let t = pow(1 + d.y, 6); c = SIMD3(0.006, 0.007, 0.012) + SIMD3(0.012, 0.015, 0.030) * t }
+                // a pale card on the table in front, lighting the front and the sides from below
+                c += SIMD3(0.16, 0.17, 0.2) * box(d, center: SIMD3(-0.2, -0.45, 0.85), halfW: 0.9, halfH: 0.3, soft: 0.35)
+                // overhead soft box
+                c += SIMD3(0.8, 0.83, 0.92) * box(d, center: SIMD3(-0.15, 1, 0.25), halfW: 0.5, halfH: 0.38, soft: 0.25)
+                // long strip behind on the right, low: the deck's sheen and the edges
+                c += SIMD3(0.2, 0.22, 0.3) * box(d, center: SIMD3(0.55, 0.5, -0.72), halfW: 0.62, halfH: 0.14, soft: 0.2)
+                // a rim from behind on the left
+                c += SIMD3(0.35, 0.4, 0.55) * box(d, center: SIMD3(-0.8, 0.3, -0.55), halfW: 0.2, halfH: 0.3, soft: 0.2)
+                // the panel in front on the right that the glass shows
+                c += SIMD3(0.3, 0.31, 0.34) * box(d, center: SIMD3(0.75, 0.3, 0.6), halfW: 0.12, halfH: 0.45, soft: 0.22)
+                let i = (row * W + col) * 4
+                px[i] = toSRGB(c.x); px[i + 1] = toSRGB(c.y); px[i + 2] = toSRGB(c.z)
+            }
+        }
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(data: &px, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4, space: cs, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        return ctx.makeImage()!
+    }
+
+    // MARK: primitives
+
+    static func quad(_ c: [SIMD3<Double>], n: SIMD3<Double>, uv: Bool = true) -> Mesh {
+        var m = Mesh()
+        let uvs: [SIMD2<Double>] = [SIMD2(0, 1), SIMD2(1, 1), SIMD2(1, 0), SIMD2(0, 0)]
+        let i = c.indices.map { m.add(c[$0], n, uv ? uvs[$0] : .zero) }
+        m.tri(i[0], i[1], i[2]); m.tri(i[0], i[2], i[3])
+        return m
+    }
+
+    static func disc(c: SIMD3<Double>, r: Double) -> Mesh {
+        var m = Mesh()
+        let n = SIMD3(0.0, 0, 1)
+        let ci = m.add(c, n)
+        var ring: [UInt32] = []
+        for k in 0..<40 { let a = Double(k) / 40 * 2 * .pi; ring.append(m.add(c + SIMD3(cos(a) * r, sin(a) * r, 0), n)) }
+        for k in 0..<40 { m.tri(ci, ring[k], ring[(k + 1) % 40]) }
+        return m
+    }
+
+    /// A convex polygon, filled from its middle.
+    static func fan(_ ring: [SIMD3<Double>], n: SIMD3<Double>) -> Mesh {
+        var m = Mesh()
+        let c = ring.reduce(SIMD3<Double>.zero, +) / Double(ring.count)
+        let ci = m.add(c, n)
+        let r = ring.map { m.add($0, n) }
+        for k in r.indices { m.tri(ci, r[k], r[(k + 1) % r.count]) }
+        return m
+    }
+
+    /// The glass (on the lid, z up out of its face): its texture runs top (v 0) to bottom (v 1) over the lid's length.
+    static func fan(_ o: Outline, z: Double, uv: Bool) -> Mesh {
+        var m = fan(o.p.map { SIMD3($0.x, $0.y, z) }, n: SIMD3(0, 0, 1))
+        if uv { for k in m.p.indices { m.t[k] = SIMD2<Float>(Float((Double(m.p[k].x) + Dim.width / 2) / Dim.width), Float((Dim.lidLen - Double(m.p[k].y)) / Dim.lidLen)) } }
+        return m
+    }
+
+    /// A band round an outline: one profile per outline point (all the same length), placed by `place`.
+    static func band(_ o: Outline, _ cols: [[ProfilePt]], numeric: Set<Int>, place: (SIMD2<Double>, SIMD2<Double>, ProfilePt) -> (SIMD3<Double>, SIMD3<Double>)) -> Mesh {
+        let nu = o.p.count, nv = cols[0].count
+        var P = [SIMD3<Double>](repeating: .zero, count: nu * nv), N = P
+        for i in 0..<nu { for j in 0..<nv { let (p, n) = place(o.p[i], o.n[i], cols[i][j]); P[i * nv + j] = p; N[i * nv + j] = simd_normalize(n) } }
+        // where the profile was reshaped (the scoop), normals from the surface itself
+        for i in numeric {
+            let a = (i + nu - 1) % nu, b = (i + 1) % nu
+            for j in 0..<nv {
+                let du = P[b * nv + j] - P[a * nv + j]
+                let dv = P[i * nv + min(nv - 1, j + 1)] - P[i * nv + max(0, j - 1)]
+                var n = simd_cross(du, dv)
+                if simd_length(n) < 1e-12 { continue }
+                n = simd_normalize(n)
+                if simd_dot(n, N[i * nv + j]) < 0 { n = -n }
+                N[i * nv + j] = n
+            }
+        }
+        var m = Mesh()
+        m.reserve(nu * nv)
+        for k in 0..<(nu * nv) { _ = m.add(P[k], N[k]) }
+        for i in 0..<nu { let i2 = (i + 1) % nu
+            for j in 0..<(nv - 1) {
+                let a = UInt32(i * nv + j), b = UInt32(i2 * nv + j), c = UInt32(i2 * nv + j + 1), d = UInt32(i * nv + j + 1)
+                m.tri(a, b, c); m.tri(a, c, d)
+            }
+        }
+        return m
+    }
+}
+
+struct ProfilePt { var off: Double; var h: Double; var nOff: Double; var nH: Double }
+
+/// A closed outline in a plane, with outward normals: rounded rectangles with continuous-curvature (superellipse) corners.
+struct Outline {
+    var p: [SIMD2<Double>] = []
+    var n: [SIMD2<Double>] = []
+
+    func inset(_ d: Double) -> Outline { Outline(p: zip(p, n).map { $0 - $1 * d }, n: n) }
+    func shifted(_ v: SIMD2<Double>) -> Outline { Outline(p: p.map { $0 + v }, n: n) }
+
+    /// `r`: x, y as the plane's x and its second axis.
+    static func rect(_ r: CGRect, a: Double, e: Double, corner: Double = 0.35) -> Outline {
+        rounded(r.width, r.height, a: a, e: e, corner: corner, straight: 1e9).shifted(SIMD2(r.midX, r.midY))
+    }
+
+    static func circle(r: Double, step: Double) -> Outline {
+        let n = max(24, Int(2 * .pi * r / step))
+        var o = Outline()
+        for k in 0..<n { let a = Double(k) / Double(n) * 2 * .pi; let d = SIMD2(cos(a), sin(a)); o.p.append(d * r); o.n.append(d) }
+        return o
+    }
+
+    /// Centred on the origin, `w` by `h`; corners superellipses of extent `a` and exponent `e`, sampled every `corner`
+    /// along their length; straight edges every `straight` (every `denseStep` where `dense` says).
+    static func rounded(_ w: Double, _ h: Double, a: Double, e: Double, corner: Double, straight: Double,
+                        dense: ((SIMD2<Double>) -> Bool)? = nil, denseStep: Double = 0.3) -> Outline {
+        var o = Outline()
+        let hx = w / 2 - a, hy = h / 2 - a
+        func edge(_ from: SIMD2<Double>, _ to: SIMD2<Double>, _ n: SIMD2<Double>) {
+            let len = simd_length(to - from)
+            var t = 0.0
+            while t < len - 1e-9 {
+                let p = from + (to - from) * (t / len)
+                o.p.append(p); o.n.append(n)
+                let next = min(straight, max(denseStep, len))
+                var step = dense?(p) == true ? denseStep : next
+                if dense != nil, step > denseStep {      // (don't step over a dense stretch)
+                    var s = denseStep
+                    while s < step { if dense!(from + (to - from) * (min(len, t + s) / len)) { step = s; break }; s += denseStep }
+                }
+                t += step
+            }
+        }
+        func cornerArc(_ cx: Double, _ cy: Double, _ th0: Double) {
+            var pts: [SIMD2<Double>] = [], nrm: [SIMD2<Double>] = [], lens: [Double] = [0]
+            let K = 400
+            for k in 0...K {
+                let th = th0 + Double(k) / Double(K) * .pi / 2
+                let co = cos(th), si = sin(th)
+                let x = a * (co < 0 ? -1 : 1) * pow(abs(co), 2 / e), y = a * (si < 0 ? -1 : 1) * pow(abs(si), 2 / e)
+                pts.append(SIMD2(cx + x, cy + y))
+                let g = SIMD2((x < 0 ? -1 : 1) * pow(abs(x) / a, e - 1), (y < 0 ? -1 : 1) * pow(abs(y) / a, e - 1))
+                nrm.append(simd_length(g) > 0 ? simd_normalize(g) : SIMD2(co, si))
+                if k > 0 { lens.append(lens[k - 1] + simd_length(pts[k] - pts[k - 1])) }
+            }
+            let total = lens[K], count = max(2, Int((total / corner).rounded()))
+            var j = 0
+            for s in 0..<count {          // (excluding the arc's end: the next edge starts there)
+                let target = total * Double(s) / Double(count)
+                while j < K - 1 && lens[j + 1] < target { j += 1 }
+                let f = (target - lens[j]) / max(1e-12, lens[j + 1] - lens[j])
+                o.p.append(pts[j] + (pts[j + 1] - pts[j]) * f)
+                o.n.append(simd_normalize(nrm[j] + (nrm[j + 1] - nrm[j]) * f))
+            }
+        }
+        edge(SIMD2(0, -h / 2), SIMD2(hx, -h / 2), SIMD2(0, -1))
+        cornerArc(hx, -hy, -.pi / 2)
+        edge(SIMD2(w / 2, -hy), SIMD2(w / 2, hy), SIMD2(1, 0))
+        cornerArc(hx, hy, 0)
+        edge(SIMD2(hx, h / 2), SIMD2(-hx, h / 2), SIMD2(0, 1))
+        cornerArc(-hx, hy, .pi / 2)
+        edge(SIMD2(-w / 2, hy), SIMD2(-w / 2, -hy), SIMD2(-1, 0))
+        cornerArc(-hx, -hy, .pi)
+        edge(SIMD2(-hx, -h / 2), SIMD2(0, -h / 2), SIMD2(0, -1))
+        return o
+    }
+}
+
+/// Triangles for SceneKit, each turned to face the way its vertices' normals point.
+struct Mesh {
+    var p: [SIMD3<Float>] = [], n: [SIMD3<Float>] = [], t: [SIMD2<Float>] = []
+    var i: [UInt32] = []
+
+    mutating func reserve(_ k: Int) { p.reserveCapacity(k); n.reserveCapacity(k); t.reserveCapacity(k) }
+
+    @discardableResult mutating func add(_ pos: SIMD3<Double>, _ nor: SIMD3<Double>, _ uv: SIMD2<Double> = .zero) -> UInt32 {
+        p.append(SIMD3<Float>(pos)); n.append(SIMD3<Float>(nor)); t.append(SIMD2<Float>(uv))
+        return UInt32(p.count - 1)
+    }
+
+    mutating func tri(_ a: UInt32, _ b: UInt32, _ c: UInt32) {
+        let pa = SIMD3<Double>(p[Int(a)]), pb = SIMD3<Double>(p[Int(b)]), pc = SIMD3<Double>(p[Int(c)])
+        let f = simd_cross(pb - pa, pc - pa)
+        if simd_length_squared(f) < 1e-14 { return }
+        let s = SIMD3<Double>(n[Int(a)] + n[Int(b)] + n[Int(c)])
+        if simd_dot(f, s) < 0 { i += [a, c, b] } else { i += [a, b, c] }
+    }
+
+    func merged(with o: Mesh) -> Mesh {
+        var m = self
+        let base = UInt32(p.count)
+        m.p += o.p; m.n += o.n; m.t += o.t
+        m.i += o.i.map { $0 + base }
+        return m
+    }
+
+    func geometry(_ mat: SCNMaterial) -> SCNGeometry {
+        let pd = p.withUnsafeBufferPointer { Data(buffer: $0) }, nd = n.withUnsafeBufferPointer { Data(buffer: $0) }, td = t.withUnsafeBufferPointer { Data(buffer: $0) }
+        let s3 = MemoryLayout<SIMD3<Float>>.stride, s2 = MemoryLayout<SIMD2<Float>>.stride
+        let ps = SCNGeometrySource(data: pd, semantic: .vertex, vectorCount: p.count, usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: s3)
+        let ns = SCNGeometrySource(data: nd, semantic: .normal, vectorCount: n.count, usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: s3)
+        let ts = SCNGeometrySource(data: td, semantic: .texcoord, vectorCount: t.count, usesFloatComponents: true, componentsPerVector: 2, bytesPerComponent: 4, dataOffset: 0, dataStride: s2)
+        let el = SCNGeometryElement(indices: i, primitiveType: .triangles)
+        let g = SCNGeometry(sources: [ps, ns, ts], elements: [el])
+        g.materials = [mat]
+        return g
+    }
+}
+
+/// Ear clipping with holes (each bridged to the outline), for the deck's flat top.
+enum Triangulate {
+    /// `outer` and `holes` in world x, z. A flat face at height `y`, facing up.
+    static func withHoles(outer: [SIMD2<Double>], holes: [[SIMD2<Double>]], y: Double, up: Bool) -> Mesh {
+        func area(_ q: [SIMD2<Double>]) -> Double { var s = 0.0; for k in q.indices { let a = q[k], b = q[(k + 1) % q.count]; s += a.x * b.y - b.x * a.y }; return s / 2 }
+        var poly = area(outer) > 0 ? outer : outer.reversed()
+        // holes go the other way round, joined to the outline by a bridge from their rightmost point
+        let hs = holes.map { area($0) > 0 ? Array($0.reversed()) : $0 }.sorted { ($0.map(\.x).max() ?? 0) > ($1.map(\.x).max() ?? 0) }
+        for h in hs {
+            let hi = h.indices.max { h[$0].x < h[$1].x }!
+            let hp = h[hi]
+            // the nearest outline vertex to the right that the bridge can see
+            var best = -1, bestD = Double.infinity
+            for k in poly.indices where poly[k].x >= hp.x {
+                let d = simd_length_squared(poly[k] - hp)
+                if d < bestD && visible(hp, poly[k], poly, h) { bestD = d; best = k }
+            }
+            if best < 0 { best = poly.indices.min { simd_length_squared(poly[$0] - hp) < simd_length_squared(poly[$1] - hp) }! }
+            var merged = Array(poly[...best])
+            for k in 0...h.count { merged.append(h[(hi + k) % h.count]) }
+            merged += poly[best...]
+            poly = merged
+        }
+        // ear clipping
+        var idx = Array(poly.indices)
+        var tris: [(Int, Int, Int)] = []
+        func cross(_ o: SIMD2<Double>, _ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double { (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) }
+        var guardCount = 0
+        while idx.count > 3 && guardCount < 10 * poly.count {
+            guardCount += 1
+            var clipped = false
+            for k in idx.indices {
+                let i0 = idx[(k + idx.count - 1) % idx.count], i1 = idx[k], i2 = idx[(k + 1) % idx.count]
+                let a = poly[i0], b = poly[i1], c = poly[i2]
+                if cross(a, b, c) <= 1e-12 { continue }
+                var inside = false
+                for j in idx where j != i0 && j != i1 && j != i2 {
+                    let p = poly[j]
+                    if p == a || p == b || p == c { continue }
+                    if cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0 { inside = true; break }
+                }
+                if inside { continue }
+                tris.append((i0, i1, i2)); idx.remove(at: k); clipped = true; break
+            }
+            if !clipped { break }
+        }
+        if idx.count == 3 { tris.append((idx[0], idx[1], idx[2])) }
+        var m = Mesh()
+        let nrm = SIMD3(0.0, up ? 1 : -1, 0)
+        let v = poly.map { m.add(SIMD3($0.x, y, $0.y), nrm) }
+        for t in tris { m.tri(v[t.0], v[t.1], v[t.2]) }
+        return m
+    }
+
+    private static func visible(_ a: SIMD2<Double>, _ b: SIMD2<Double>, _ poly: [SIMD2<Double>], _ hole: [SIMD2<Double>]) -> Bool {
+        func inter(_ p1: SIMD2<Double>, _ p2: SIMD2<Double>, _ q1: SIMD2<Double>, _ q2: SIMD2<Double>) -> Bool {
+            func c(_ o: SIMD2<Double>, _ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double { (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) }
+            let d1 = c(q1, q2, p1), d2 = c(q1, q2, p2), d3 = c(p1, p2, q1), d4 = c(p1, p2, q2)
+            return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+        }
+        for q in [poly, hole] { for k in q.indices { let p1 = q[k], p2 = q[(k + 1) % q.count]; if p1 == b || p2 == b || p1 == a || p2 == a { continue }; if inter(a, b, p1, p2) { return false } } }
+        return true
+    }
+}
