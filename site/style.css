@@ -47,73 +47,85 @@ em { font-style: italic; color: var(--horizon); }
   font: 600 15.5px var(--sans); transition: transform .18s var(--ease), box-shadow .18s var(--ease), background-color .18s var(--ease); }
 .b1 { background: linear-gradient(180deg, #6d86f0, var(--accent-deep)); color: #fff; box-shadow: inset 0 1px 0 rgb(220 228 255 / .35), 0 12px 30px -12px rgb(109 134 240 / .85); }
 .b1:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgb(220 228 255 / .42), 0 16px 36px -12px rgb(109 134 240 / 1); }
-.b2 { padding: 0 20px; font-weight: 500; background: rgb(14 22 66 / .4); box-shadow: inset 0 0 0 1px rgb(238 241 251 / .26); }   /* (a dark fill: it sits on the bright horizon) */
-.b2:hover { background: rgb(238 241 251 / .07); }
+.b2 { padding: 0 20px; font-weight: 500; background: transparent; box-shadow: inset 0 0 0 1px rgb(238 241 251 / .42); }   /* (an outline, as Afterglow's: a fill competed with Download) */
+.b2:hover { background: rgb(238 241 251 / .08); }
+.hero .b2 { box-shadow: inset 0 0 0 1px rgb(238 241 251 / .55); }   /* (an outline here too: the horizon sits below the buttons now) */
 .b1:active, .b2:active { transform: scale(.98); }
 .b1 svg { width: 16px; height: 16px; flex: none; }
 
 /* ---- the first screen: blue hour, and a lid that slowly closes and opens over its deck ---- */
 .hero { position: relative; min-height: min(100svh, 940px); display: grid; align-items: end; overflow: hidden; isolation: isolate; }
 .sky { position: absolute; inset: 0; z-index: -2;
-  background: radial-gradient(60% 40% at 50% 87%, rgb(111 136 230 / .45), transparent 70%),
-    linear-gradient(180deg, #0c1440 0%, #1a2862 40%, #3b54b0 66%, #8ea2ff 80%, #cfd8ff 86%, #3a4688 88.5%, #141c42 92%, #0a0e1c 100%); }   /* (a lit horizon, not a cut) */
-.moon { position: absolute; left: 70%; top: 18%; width: 64px; height: 64px; border-radius: 50%; background: #eef2ff;
-  -webkit-mask: radial-gradient(circle at 86% 30%, transparent 46%, #000 47%); mask: radial-gradient(circle at 86% 30%, transparent 46%, #000 47%);
-  box-shadow: 0 0 60px 10px rgb(205 215 255 / .18); }
+  background: radial-gradient(60% 40% at 50% 87%, rgb(111 136 230 / .28), transparent 70%),
+    linear-gradient(180deg, #0c1440 0%, #1a2862 44%, #2a3f8e 70%, #4258b5 83%, #4a60bd 87%, #34458c 92%, #1c2659 96%, #0e1430 98.6%, #0a0e1c 100%); }   /* (a dim horizon that fades down into the page: no seam) */
+/* the moon: a soft lit disc in a wide glow (a hard crescent read as clip art, to critics) */
+.moon { position: absolute; left: 70%; top: 17%; width: 34px; height: 34px; border-radius: 50%; opacity: .8;
+  background: radial-gradient(circle at 42% 40%, #eef1ff 0 38%, #cfd8ff 60%, rgb(207 216 255 / 0) 72%);
+  box-shadow: 0 0 36px 10px rgb(205 215 255 / .12), 0 0 160px 60px rgb(140 160 255 / .08); filter: blur(1.4px); }
 .stars { position: absolute; inset: 0 0 40% 0; opacity: .8;
   background-image: radial-gradient(1.6px 1.6px at 18% 22%, #dfe6ff, transparent), radial-gradient(1.2px 1.2px at 34% 38%, #dfe6ff, transparent),
     radial-gradient(1.4px 1.4px at 52% 14%, #dfe6ff, transparent), radial-gradient(1px 1px at 61% 41%, #dfe6ff, transparent),
     radial-gradient(1.3px 1.3px at 82% 33%, #dfe6ff, transparent), radial-gradient(1px 1px at 9% 47%, #dfe6ff, transparent), radial-gradient(1.2px 1.2px at 91% 12%, #dfe6ff, transparent); }
-.haze { position: absolute; left: 10%; right: 10%; top: 84.5%; height: 6%; border-radius: 50%; background: #fff; opacity: .55; filter: blur(28px); }
+.haze { position: absolute; left: 10%; right: 10%; top: 86%; height: 5%; border-radius: 50%; background: #c9d3ff; opacity: .22; filter: blur(32px); }   /* (a faint glow: brighter, it outshone the buttons) */
 /* the MacBook (drawn by Lidfall's own code), standing on the horizon, right of the title */
-.macbook { position: absolute; right: max(-60px, 4vw - 120px); bottom: 2%; width: min(760px, 56vw); height: auto; z-index: -1; opacity: 0;
+.macbook { position: absolute; right: max(-90px, 2vw - 150px); bottom: 8%; width: min(1120px, 70vw); height: auto; z-index: -1; opacity: 0;
   animation: rise 1.1s var(--ease) .15s forwards; }
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .macbook { animation: none; opacity: 1; } html { scroll-behavior: auto; } }
-.hero-copy { width: min(1160px, 100% - 40px); margin: 0 auto; padding: 0 0 clamp(36px, 8vh, 80px); position: relative; }
-.hero h1 { font: 400 clamp(64px, 10vw, 128px)/.95 var(--serif); letter-spacing: -.01em; }
-.lede { margin-top: 10px; font: italic 400 clamp(24px, 3vw, 34px)/1.25 var(--serif); color: var(--horizon); max-width: 22ch; }
+.hero-copy { width: min(1160px, 100% - 40px); margin: 0 auto; padding: 0 0 clamp(64px, 13vh, 130px); position: relative; }   /* (above the horizon, small print and all) */
+.hero h1 { font: italic 400 clamp(64px, 10vw, 128px)/.95 var(--serif); letter-spacing: -.01em; }   /* (as Afterglow's: an italic name over a plain line) */
+.lede { margin-top: 14px; font: 400 clamp(18px, 1.9vw, 22px)/1.4 var(--sans); color: var(--horizon); max-width: 28ch; }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; margin: 26px 0 14px; }
-.hero .fine { color: rgb(238 241 251 / .7); }
+.hero .fine { color: rgb(246 248 255 / .92); text-shadow: 0 1px 8px rgb(10 14 40 / .45); }
 .cta + .fine { margin-top: 26px; }
-.measured { margin-top: 14px; }
+.measured { margin-top: 18px; }
 /* (the horizon just under the buttons, the small print below it: across them it read as a mistake) */
-@media (max-width: 760px) { .macbook { width: 84vw; right: -4vw; bottom: 58%; }   /* (above the title on a phone: lower, it sat on the wordmark) */
+@media (max-width: 760px) { .macbook { width: 96vw; right: 2vw; bottom: 52%; }   /* (above the title on a phone, close to it) */
   .cta a { flex: 1 1 100%; justify-content: center; }
   .sky { background: radial-gradient(60% 40% at 50% 78%, rgb(111 136 230 / .45), transparent 70%),
-    linear-gradient(180deg, #0c1440 0%, #1a2862 38%, #3b54b0 62%, #8ea2ff 75%, #cfd8ff 80.5%, #3a4688 83%, #141c42 86%, #0a0e1c 100%); }
-  .haze { top: 79%; }
-  .moon { left: 12%; top: 13%; }
-  .hero-copy { padding-bottom: 24px; }
+    linear-gradient(180deg, #0c1440 0%, #1a2862 42%, #2a3f8e 70%, #4258b5 83%, #4a60bd 87%, #34458c 92%, #1c2659 96%, #0e1430 98.6%, #0a0e1c 100%); }
+  .haze { top: 86%; }
+  .moon { left: 14%; top: 14%; width: 26px; height: 26px; }
+  .hero-copy { padding-bottom: 96px; }
   .cta + .fine { margin-top: 30px; } }
 
 /* ---- sections ---- */
 section.wrap { padding-block: clamp(56px, 9vw, 110px) 0; }
 .intro h2, .effects h2, .rest h2, .privacy h2, .tidewall h2 { font: 400 clamp(34px, 4.4vw, 54px)/1.1 var(--serif); }
 .intro p, .privacy p { margin-top: 18px; max-width: 66ch; color: var(--muted); font-size: 18px; }
-/* four, then three: the order of the README's picture */
-.grid { list-style: none; padding: 0; margin: 34px 0 0; display: grid; gap: 18px; grid-template-columns: repeat(12, 1fr); }
-.grid li { grid-column: span 3; background: var(--surface); border-radius: 16px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
-.grid li:nth-child(n+5) { grid-column: span 4; }
+/* seven tiles of one size: four, then three centred under them; two across on a phone, the last centred */
+.grid { list-style: none; padding: 0; margin: 34px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; }
+.grid li { flex: 0 0 calc((100% - 3 * 18px) / 4); background: var(--surface); border-radius: 16px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }   /* (four, then three centred, all one size) */
 .grid img { width: 100%; aspect-ratio: 1200 / 780; object-fit: cover; }
 .grid p { padding: 14px 18px 18px; color: var(--muted); font-size: 15.5px; }
-.grid p b { color: var(--text); font-weight: 600; margin-right: 6px; }
+.grid p b { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }
+.lead { margin-top: 16px; max-width: 66ch; color: var(--muted); font-size: 18px; }
+.nowrap { white-space: nowrap; }
 .note { margin-top: 22px; max-width: 70ch; color: var(--muted); }
-@media (max-width: 900px) { .grid li, .grid li:nth-child(n+5) { grid-column: span 6; } .grid li:last-child { grid-column: span 12; } }
-@media (max-width: 560px) { .grid li, .grid li:nth-child(n+5), .grid li:last-child { grid-column: span 12; } }
+.window { margin: 48px 0 0; }
+.window figcaption { margin-top: 14px; color: var(--muted); font-size: 15.5px; text-align: center; }
+.window img { width: 100%; border-radius: 14px; box-shadow: 0 0 0 1px var(--line), 0 30px 80px -30px rgb(0 0 0 / .8); }
+@media (max-width: 900px) { .grid { gap: 12px; } .grid li { flex-basis: calc((100% - 12px) / 2); }   /* (three pairs, Dusk centred under them: Card alone across the top looked like a mistake) */
+  .grid p { padding: 10px 12px 14px; font-size: 14px; } }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: end; }
 .split p { color: var(--muted); font-size: 18px; }
 @media (max-width: 860px) { .split { grid-template-columns: 1fr; gap: 16px; } }
-.stats { list-style: none; padding: 0; margin: 38px 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.stats { list-style: none; padding: 0; margin: 38px 0 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
 .stats li { background: var(--surface); border-radius: 16px; padding: 22px 24px; box-shadow: inset 0 0 0 1px var(--line); }
 .stats b { display: block; font: 400 46px/1 var(--serif); color: var(--horizon); }
 .stats span { display: block; margin-top: 8px; color: var(--muted); font-size: 15px; }
-@media (max-width: 700px) { .stats { grid-template-columns: 1fr; } }
-.list { margin: 26px 0 0; padding-left: 20px; color: var(--muted); max-width: 72ch; }
-.list li { margin: 6px 0; }
-.tidewall { display: flex; gap: 26px; align-items: center; }
-.tidewall img { width: 96px; height: 96px; flex: none; }
+@media (max-width: 700px) { .stats { grid-template-columns: 1fr; gap: 10px; } .stats li { padding: 16px 18px; } .stats b { font-size: 34px; } }
+.after { margin-top: 26px; max-width: 66ch; color: var(--muted); font-size: 18px; }
+.get h2 { font: 400 clamp(34px, 4.4vw, 54px)/1.1 var(--serif); }
+.steps { margin: 22px 0 0; padding-left: 1.3em; max-width: 66ch; color: var(--muted); font-size: 18px; }
+.steps li { margin: 8px 0; padding-left: 4px; }
+.steps li::marker { color: var(--accent); font-weight: 600; }
+.get .cta { margin-top: 28px; }
+.get .fine { margin-top: 4px; }
+.tidewall { display: flex; flex-direction: column; gap: 18px; align-items: flex-start; }   /* (the icon above: beside it, the heading left the page's edge) */
+.tidewall img { width: 48px; height: 48px; flex: none; }
 .tidewall p { margin-top: 12px; color: var(--muted); max-width: 66ch; font-size: 18px; }
 @media (max-width: 600px) { .tidewall { flex-direction: column; align-items: flex-start; } }
 .foot { padding: clamp(64px, 9vw, 110px) 0 48px; color: var(--muted); }
 .foot p + p { margin-top: 10px; }
+.hero .fine a { color: inherit; text-decoration: underline; text-decoration-color: rgb(246 248 255 / .4); text-underline-offset: 3px; }

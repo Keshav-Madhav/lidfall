@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lidfall · your desktop follows the lid</title>
-<meta name="description" content="A free, open-source app for MacBooks: as you close the lid your desktop folds, tips back, rolls up or drains away with it, and it costs close to nothing while the lid rests.">
+<meta name="description" content="A free, open-source app for MacBooks: as you close the lid your desktop tips back, folds, rolls up or drains away with it, and it costs next to nothing while the lid rests.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0a0e1c">
 <link rel="preload" href="fonts/InstrumentSerif-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -14,7 +14,7 @@
 <link rel="icon" href="img/icon-64.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <meta property="og:title" content="Lidfall · your desktop follows the lid">
-<meta property="og:description" content="As you close your MacBook's lid, your desktop goes with it. Seven effects, and close to nothing while the lid rests. Free for macOS.">
+<meta property="og:description" content="As you close your MacBook's lid, your desktop goes with it. Seven effects, and next to nothing while the lid rests. Free for macOS.">
 <meta property="og:image" content="img/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -29,18 +29,21 @@
   <a class="pill mark" href="#top"><img src="img/favicon.svg" width="32" height="32" alt="">Lidfall</a>
   <nav class="links" aria-label="Sections">
     <a class="pill plain wide" href="#effects">Effects</a>
-    <a class="pill plain wide" href="#rest">At rest</a>
-    <a class="pill plain" href="#privacy">Privacy</a>
+    <a class="pill plain wide" href="#performance">Performance</a>
+    <a class="pill plain wide" href="#privacy">Privacy</a>
     <a class="pill plain wide" href="#tidewall">Tidewall</a>
-    <a class="pill plain" href="https://github.com/Keshav-Madhav/lidfall/releases/latest/download/Lidfall.zip">Download</a>
+    <a class="pill plain" href="#download">Download</a>
   </nav>
 </header>
 
 <main id="main">
-  <!-- the first screen: blue hour, and a MacBook part way closed, Card playing on its screen -->
+  <!-- the first screen: blue hour, and a MacBook closing its lid with Card on its screen (a still under Reduce Motion) -->
   <section class="hero" id="top" aria-labelledby="hero-h">
     <div class="sky" aria-hidden="true"><i class="moon"></i><i class="stars"></i><i class="haze"></i></div>
-    <img class="macbook" src="img/macbook.png" width="1400" height="1002" alt="" aria-hidden="true">
+    <picture>
+      <source srcset="img/hero.webp" type="image/webp" media="(prefers-reduced-motion: no-preference)">
+      <img class="macbook" src="img/macbook.png" width="1400" height="1002" alt="A MacBook closing its lid as its desktop tips back like a card">
+    </picture>
     <div class="hero-copy">
       <h1 id="hero-h">Lidfall</h1>
       <p class="lede">Your desktop follows the lid as it closes.</p>
@@ -50,66 +53,75 @@
           Download for macOS</a>
         <a class="b2" href="https://github.com/Keshav-Madhav/lidfall">Source on GitHub</a>
       </div>
-      <p class="fine">Free and open source · macOS 14+ · Apple silicon MacBooks with a lid angle sensor</p>
-      <p class="fine">Lidfall isn’t notarised by Apple, so the first time macOS asks you to allow it in System Settings ▸ Privacy &amp; Security.</p>
+      <p class="fine">Free and open source · macOS 14+ · <a class="nowrap" href="#download">MacBooks with a lid sensor</a></p>
     </div>
-  </section>
-
-  <section class="intro wrap" aria-labelledby="what-h">
-    <h2 id="what-h">Start to close the lid and <em>your desktop goes with it.</em></h2>
-    <p>It tips back like a card, folds like a page, rolls up to the hinge or drains away like water. Open the lid and everything is where it was. Stop at any angle and your desktop comes back, so you can keep working there.</p>
   </section>
 
   <section class="wrap effects" id="effects" aria-labelledby="effects-h">
     <h2 id="effects-h">Seven effects.</h2>
+    <p class="lead">Each starts from your desktop exactly as it is and fades to black just before the lid shuts. Esc stops it at once.</p>
     <ul class="grid">
-      <li><img src="img/card.jpg" width="1200" height="780" loading="lazy" alt="Card: the desktop tipped back from the hinge"><p><b>Card</b> Your desktop tips back from the hinge like a card.</p></li>
-      <li><img src="img/ghost.jpg" width="1200" height="780" loading="lazy" alt="Ghost: the desktop drawn as a glowing outline on the dark"><p><b>Ghost</b> It turns into a glowing outline of itself from the top, then fades.</p></li>
-      <li><img src="img/hinge.jpg" width="1200" height="780" loading="lazy" alt="Hinge: the desktop swollen and soft, dark at the corners"><p><b>Hinge</b> It swells from the hinge and goes soft.</p></li>
-      <li><img src="img/roll.jpg" width="1200" height="780" loading="lazy" alt="Roll: the desktop rolled up onto a roll near the middle of the screen"><p><b>Roll</b> It rolls up from the top onto a roll that travels to the hinge.</p></li>
-      <li><img src="img/fold.jpg" width="1200" height="780" loading="lazy" alt="Fold: the top half folding down over the bottom"><p><b>Fold</b> The top half folds down over the bottom like a page.</p></li>
-      <li><img src="img/drain.jpg" width="1200" height="780" loading="lazy" alt="Drain: the desktop sinking under a falling waterline"><p><b>Drain</b> It drains away like water, its level falling to the hinge.</p></li>
-      <li><img src="img/dusk.jpg" width="1200" height="780" loading="lazy" alt="Dusk: night coming down from the top of the screen over the desktop"><p><b>Dusk</b> Night comes down from the top, with a light along the hinge. It needs no permission at all.</p></li>
+      <li><picture><source srcset="img/card.webp" type="image/webp" media="(prefers-reduced-motion: no-preference)"><img src="img/card.jpg" width="1200" height="780" loading="lazy" alt="Card: the desktop tipping back from the hinge"></picture><p><b>Card</b>Tips back from the hinge like a card laid down.</p></li>
+      <li><picture><source srcset="img/ghost.webp" type="image/webp" media="(prefers-reduced-motion: no-preference)"><img src="img/ghost.jpg" width="1200" height="780" loading="lazy" alt="Ghost: the desktop sinking away as a pale, soft ghost of itself"></picture><p><b>Ghost</b>Shrinks away, pale and see-through.</p></li>
+      <li><picture><source srcset="img/hinge.webp" type="image/webp" media="(prefers-reduced-motion: no-preference)"><img src="img/hinge.jpg" width="1200" height="780" loading="lazy" alt="Hinge: the desktop swelling from the hinge as the dark closes in"></picture><p><b>Hinge</b>Zooms in and blurs while the top corners darken.</p></li>
+      <li><picture><source srcset="img/roll.webp" type="image/webp" media="(prefers-reduced-motion: no-preference)"><img src="img/roll.jpg" width="1200" height="780" loading="lazy" alt="Roll: the desktop rolling up from the top"></picture><p><b>Roll</b>Rolls up from the top like a poster.</p></li>
+      <li><picture><source srcset="img/fold.webp" type="image/webp" media="(prefers-reduced-motion: no-preference)"><img src="img/fold.jpg" width="1200" height="780" loading="lazy" alt="Fold: the desktop folding into pleats"></picture><p><b>Fold</b>Creases into panels, like a map.</p></li>
+      <li><picture><source srcset="img/drain.webp" type="image/webp" media="(prefers-reduced-motion: no-preference)"><img src="img/drain.jpg" width="1200" height="780" loading="lazy" alt="Drain: the desktop sinking under a falling waterline"></picture><p><b>Drain</b>Sinks under a falling waterline.</p></li>
+      <li><picture><source srcset="img/dusk.webp" type="image/webp" media="(prefers-reduced-motion: no-preference)"><img src="img/dusk.jpg" width="1200" height="780" loading="lazy" alt="Dusk: night coming down from the top of the screen"></picture><p><b>Dusk</b>Night falls from the top, with a soft light along the bottom.</p></li>
     </ul>
-    <p class="note">Every effect starts from your desktop as it is, so nothing jumps, and ends in black just before the lid shuts. It waits until the lid has dropped 3° below where it rested, so a nudge does nothing. Esc stops it.</p>
+    <figure class="window"><picture><source media="(max-width: 700px)" srcset="img/window-crop.jpg"><img src="img/window.jpg" width="1600" height="1077" loading="lazy" alt="Lidfall's window: a drawn MacBook closing its lid with the chosen effect on its screen, the effect's settings beside it and the seven effects below"></picture><figcaption>Choose an effect in Lidfall’s window, and set its strength, blur and shadow.</figcaption></figure>
   </section>
 
-  <section class="wrap rest" id="rest" aria-labelledby="rest-h">
-    <div class="split">
-      <h2 id="rest-h">Next to nothing <em>while the lid rests.</em></h2>
-      <p>No timer and no screen capture. The lid sensor reports by itself, at a pace Lidfall asks for, and Lidfall waits for it. Lidfall makes what a fold needs as the lid starts down, and releases it a few seconds after the lid stops.</p>
-    </div>
+  <section class="intro wrap" aria-labelledby="what-h">
+    <h2 id="what-h">Hold the lid still and your desktop comes back.</h2>
+    <p>Nothing happens until the lid passes 90° (you can change that), and a nudge of under 3° is ignored. Stop anywhere and keep working; open the lid and everything is where it was. It’s on unless you turn it off in Settings.</p>
+  </section>
+
+  <section class="wrap rest" id="performance" aria-labelledby="rest-h">
+    <h2 id="rest-h">Next to nothing while you work.</h2>
+    <p class="lead">At rest Lidfall only listens for the lid, and it doesn’t look at your screen until the lid moves.</p>
     <ul class="stats">
-      <li><b>0.02%</b><span>of a core at rest</span></li>
-      <li><b>8.4 MB</b><span>of memory at rest</span></li>
-      <li><b>0</b><span>screen captures while the lid rests</span></li>
+      <li><b>0.02%</b><span>of one core</span></li>
+      <li><b>14 MB</b><span>of memory, at most</span></li>
     </ul>
-    <p class="fine measured">Measured on a 14-inch MacBook Pro (M5 Pro), lid resting.</p>
-    <ul class="list">
-      <li>The settings window is a separate process that exists only while it's open.</li>
-      <li>While you fold, the desktop is captured only at the size the effect needs, straight into the GPU, and the capture stops a second after the lid rests.</li>
-      <li>Frames are drawn only while something visibly changes. Hold the lid still mid-fold and drawing stops.</li>
-      <li>Your display's own frame rate when plugged in, 60 Hz on battery.</li>
-    </ul>
+    <p class="fine measured">With the lid resting, on a 14-inch MacBook Pro (M5 Pro).</p>
+    <p class="after">While you fold it uses about 170 MB at the peak, and gives it back within seconds of the lid stopping.</p>
   </section>
 
   <section class="wrap privacy" id="privacy" aria-labelledby="privacy-h">
     <h2 id="privacy-h">Your desktop stays on your Mac.</h2>
-    <p>Six of the effects bend a picture of your desktop, so they need Screen Recording, which macOS asks you for once. The picture lives in graphics memory for the length of the fold and is gone when the screen clears. Nothing is saved or sent anywhere. Until you allow it, Dusk plays, which draws over your desktop and needs nothing. The only thing Lidfall ever asks the internet is whether there's a new version, and you can turn that off.</p>
+    <p>Six of the effects need Screen Recording, which macOS asks for once; until you allow it, Lidfall plays Dusk. While you fold, the effect shows your screen live, so a video keeps playing under it. With <b>Still frame</b> in Settings it uses one picture instead. Either way the picture stays in graphics memory and is gone when the effect lifts. Nothing is saved or sent. The only connection Lidfall makes is the update check, and you can turn that off.</p>
+    <p>Lidfall isn’t signed with a paid Apple developer certificate. It carries an identity of its own, so macOS keeps its Screen Recording permission across updates, but another app on your Mac could claim that identity and get the permission too. If that matters to you, build it yourself and sign it with your own certificate.</p>
   </section>
 
   <section class="wrap tidewall" id="tidewall" aria-labelledby="tidewall-h">
-    <img src="img/tidewall-128.png" width="96" height="96" alt="" loading="lazy">
     <div>
       <h2 id="tidewall-h">Part of the Tidewall family.</h2>
-      <p>With <a href="https://tidewall.keshav-madhav.com">Tidewall</a> installed, Lidfall starts with it, its settings get a page in Tidewall and its controls join Tidewall's menu. Tidewall offers Lidfall only on a Mac with a lid sensor, and Lidfall works just the same on its own.</p>
+      <p>If you use <a href="https://tidewall.keshav-madhav.com">Tidewall</a>, its Add-ons page installs Lidfall for you. Lidfall then starts alongside it, with a settings page and menu controls of its own. On its own it works just the same.</p>
+    </div>
+  </section>
+
+  <section class="wrap get" id="download" aria-labelledby="get-h">
+    <h2 id="get-h">Get Lidfall.</h2>
+    <p class="lead">Lidfall needs macOS 14 or later and a MacBook with Apple silicon and a lid angle sensor. <a href="https://github.com/samhenrigold/LidAngleSensor">LidAngleSensor</a>’s users report that the M1 MacBook Air and the 13-inch M1 and M2 MacBook Pro have no lid sensor that can be read. If yours has none, Lidfall’s window says so.</p>
+    <ol class="steps">
+      <li>Download Lidfall.zip and unzip it.</li>
+      <li>Move Lidfall to your Applications folder and open it.</li>
+      <li>The first time, macOS stops it, because Lidfall isn’t notarised by Apple. Open <span class="nowrap">System Settings ▸ Privacy &amp; Security</span>, click Open Anyway and enter your password. You only do this once.</li>
+      <li>Click Allow Screen Recording in Lidfall’s window and turn Lidfall on in System Settings. Then click Try It to see your effect.</li>
+    </ol>
+    <div class="cta">
+      <a class="b1" href="https://github.com/Keshav-Madhav/lidfall/releases/latest/download/Lidfall.zip">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v8.5M4.2 7 8 10.8 11.8 7M3 13.5h10"/></svg>
+        Download for macOS</a>
+      <a class="b2" href="https://github.com/Keshav-Madhav/lidfall">Source on GitHub</a>
     </div>
   </section>
 </main>
 
 <footer class="wrap foot">
-  <p>Lidfall was inspired by <a href="https://github.com/shivamchopra7/Macbook-Duo-App">Foldbook</a> by Shivam Chopra. It is written from scratch and contains none of Foldbook's code. Reading the lid sensor was first shown in Sam Henri Gold's LidAngleSensor.</p>
-  <p class="fine">GNU GPL, version 3 · <a href="https://github.com/Keshav-Madhav/lidfall">Source on GitHub</a> · Type: Instrument Serif and Instrument Sans (SIL Open Font License)</p>
+  <p>Inspired by <a href="https://github.com/shivamchopra7/Macbook-Duo-App">Foldbook</a> by Shivam Chopra, and written from scratch. Sam Henri Gold’s <a href="https://github.com/samhenrigold/LidAngleSensor">LidAngleSensor</a> first showed how to read the lid sensor.</p>
+  <p class="fine">GNU GPL, version 3 · <a href="https://github.com/Keshav-Madhav/lidfall">Source on GitHub</a></p>
 </footer>
 </body>
 </html>
