@@ -172,7 +172,7 @@ extension Check {
 }
 
 extension Check {
-    /// The website's pictures: each effect part way through a fold over the made-up desktop, 1200 × 780 JPEGs, and the
+    /// The README's effect pictures (tools/effects-sheet.swift): each effect part way through a fold over the made-up desktop, 1200 × 780 JPEGs, and the
     /// desktop itself. `tiles <folder>`.
     static func tiles(_ dir: String) throws {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)

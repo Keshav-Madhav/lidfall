@@ -69,11 +69,14 @@ enum Desktop {
             c.setFillColor(col(0.9, 0.93, 1, 0.35 + 0.5 * fx))
             c.fillEllipse(in: CGRect(x: fx * w, y: h * (0.6 + 0.38 * fy), width: 2.2 * s * (0.5 + fy), height: 2.2 * s * (0.5 + fy)))
         }
-        // the menu bar
+        // the menu bar, as tall as a 14-inch display's (33 points: the notch is 32), with Lidfall's icon among the status
+        // items, as it sits there while Lidfall runs
+        let bar = 33 * s, mid = h - bar / 2
         c.setFillColor(col(0.05, 0.07, 0.18, 0.55))
-        c.fill(CGRect(x: 0, y: h - 24 * s, width: w, height: 24 * s))
-        text(c, "File   Edit   View   Window", at: CGPoint(x: 42 * s, y: h - 17 * s), size: 13 * s, color: col(1, 1, 1, 0.92), bold: false)
-        text(c, "Fri 9:41", at: CGPoint(x: w - 80 * s, y: h - 17 * s), size: 13 * s, color: col(1, 1, 1, 0.92), bold: false)
+        c.fill(CGRect(x: 0, y: h - bar, width: w, height: bar))
+        text(c, "File   Edit   View   Window", at: CGPoint(x: 42 * s, y: mid - 4.5 * s), size: 13 * s, color: col(1, 1, 1, 0.92), bold: false)
+        text(c, "Fri 9:41", at: CGPoint(x: w - 80 * s, y: mid - 4.5 * s), size: 13 * s, color: col(1, 1, 1, 0.92), bold: false)
+        glyph(c, CGPoint(x: w - 118 * s, y: mid + 9 * s), s: s, color: col(1, 1, 1, 0.92))
         // a light window of writing
         window(c, CGRect(x: 120 * s, y: h * 0.36, width: 620 * s, height: 430 * s), dark: false, s: s, col: col)
         let lines = ["The tide comes in at seven.", "Bring the lantern and the long rope,", "and leave the gate on the latch.",
@@ -118,6 +121,19 @@ enum Desktop {
             c.setFillColor(col(t.0, t.1, t.2, 1))
             c.fillEllipse(in: CGRect(x: r.minX + (14 + Double(i) * 20) * s, y: r.maxY - 24 * s, width: 12 * s, height: 12 * s))
         }
+    }
+
+    /// Lidfall's menu-bar icon (Glyph's drawing, 18 points square) with its top left corner at `p`.
+    private static func glyph(_ c: CGContext, _ p: CGPoint, s: Double, color: CGColor) {
+        func q(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: p.x + x * s, y: p.y - y * s) }
+        c.saveGState()
+        c.setStrokeColor(color); c.setFillColor(color)
+        c.setLineWidth(1.5 * s); c.setLineJoin(.round); c.setLineCap(.round)
+        c.addLines(between: [q(7.6, 3.6), q(3.4, 3.6), q(4.6, 11.4), q(13.4, 11.4), q(14.6, 3.6), q(10.4, 3.6)]); c.strokePath()
+        c.addLines(between: [q(1.9, 14.2), q(16.1, 14.2)]); c.strokePath()
+        c.addPath(CGPath(roundedRect: CGRect(x: p.x + 7.6 * s, y: p.y - 5.15 * s, width: 2.8 * s, height: 2.3 * s), cornerWidth: 0.9 * s, cornerHeight: 0.9 * s, transform: nil))
+        c.fillPath()
+        c.restoreGState()
     }
 
     private static func text(_ c: CGContext, _ s: String, at p: CGPoint, size: Double, color: CGColor, bold: Bool) {

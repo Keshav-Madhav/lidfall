@@ -1,7 +1,8 @@
 /* Lidfall's site, at blue hour: ink navy into periwinkle, a cold light along the horizon. The family's layout
    (Tidewall's and Afterglow's: pills over the picture, serif headings, plain sections), in Lidfall's own palette.
    Type, served from here: Instrument Serif and Instrument Sans, SIL Open Font License 1.1 (fonts/OFL-*.txt).
-   Motion: the MacBook rises in once (transform and opacity only), still under Reduce Motion. */
+   The MacBook Pro is Apple's own product frame (tools/site-media.sh), shown as it comes: never cropped, tilted, shaded,
+   animated or drawn over. Only its screen moves: Lidfall's effects, played in view, still under Reduce Motion. */
 @font-face { font-family: "Instrument Serif"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/InstrumentSerif-latin.woff2) format("woff2"); }
 @font-face { font-family: "Instrument Serif"; font-style: italic; font-weight: 400; font-display: swap; src: url(fonts/InstrumentSerif-italic-latin.woff2) format("woff2"); }
 @font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 600; font-display: swap; src: url(fonts/InstrumentSans-latin.woff2) format("woff2"); }
@@ -59,7 +60,7 @@ em { font-style: italic; color: var(--horizon); }
   background: radial-gradient(60% 40% at 50% 87%, rgb(111 136 230 / .28), transparent 70%),
     linear-gradient(180deg, #0c1440 0%, #1a2862 44%, #2a3f8e 68%, #3a4ea2 80%, #34478f 86%, #253371 91%, #172051 95%, #0e1430 98.4%, #0a0e1c 100%); }   /* (the night deepening into the page: a brighter band read as a seam) */
 /* the moon: a soft lit disc in a wide glow (a hard crescent read as clip art, to critics) */
-.moon { position: absolute; left: 44%; top: 13%; width: 34px; height: 34px; border-radius: 50%; opacity: .95;
+.moon { position: absolute; left: 30%; top: 15%; width: 34px; height: 34px; border-radius: 50%; opacity: .95;
   background: radial-gradient(circle at 42% 40%, #eef1ff 0 38%, #cfd8ff 60%, rgb(207 216 255 / 0) 72%);
   box-shadow: 0 0 36px 10px rgb(205 215 255 / .12), 0 0 160px 60px rgb(140 160 255 / .14); filter: blur(.9px); }   /* (soft at its edge with a wide halo: crisp or blurred alone, it read as clip art) */
 .stars { position: absolute; inset: 0 0 40% 0; opacity: .8;
@@ -67,15 +68,26 @@ em { font-style: italic; color: var(--horizon); }
     radial-gradient(1.4px 1.4px at 52% 14%, #dfe6ff, transparent), radial-gradient(1px 1px at 61% 41%, #dfe6ff, transparent),
     radial-gradient(1.3px 1.3px at 82% 33%, #dfe6ff, transparent), radial-gradient(1px 1px at 9% 47%, #dfe6ff, transparent), radial-gradient(1.2px 1.2px at 91% 12%, #dfe6ff, transparent); }
 .haze { position: absolute; left: 10%; right: 10%; top: 86%; height: 5%; border-radius: 50%; background: #c9d3ff; opacity: .22; filter: blur(32px); }   /* (a faint glow: brighter, it outshone the buttons) */
-/* the MacBook (drawn by Lidfall's own code), standing on the horizon, right of the title */
-.macbook { position: absolute; right: max(32px, 5vw); bottom: 14%; width: min(940px, 58vw); height: auto; z-index: -1; opacity: 0;
-  background: radial-gradient(50% 46% at 50% 56%, rgb(140 158 255 / .3), rgb(140 158 255 / .1) 55%, transparent 100%);   /* (moonlight behind it, lifting it off the night) */
-  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent); mask-image: linear-gradient(to bottom, #000 78%, transparent);   /* (its shadow fades out, no edge) */
-  filter: drop-shadow(0 0 1px rgb(185 198 255 / .55)) drop-shadow(0 0 14px rgb(140 160 255 / .18));   /* (moonlight on its edges, lifting it off the sky) */
-  animation: rise 1.1s var(--ease) .15s forwards; }
-@keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .macbook { animation: none; opacity: 1; } html { scroll-behavior: auto; } }
-.hero-copy { width: min(1160px, 100% - 40px); margin: 0 auto; padding: 0 0 clamp(64px, 13vh, 130px); position: relative; }   /* (above the horizon, small print and all) */
+/* the words on the left, the MacBook on the right, their feet on one line; stacked, MacBook first, below 1100 px */
+.hero-in { align-self: stretch; width: min(1440px, 100% - 64px); margin: 0 auto; display: grid; grid-template-columns: minmax(480px, .7fr) minmax(0, 1.3fr);
+  gap: clamp(28px, 3.4vw, 60px); align-items: end; padding: 112px 0 clamp(64px, 12vh, 120px); }
+.hero-copy { position: relative; }
+.hero-fig { margin: 0; width: 100%; max-width: 950px; justify-self: end; align-self: center; }   /* (950: Apple's frame at its own pixels, twice over, on a Retina display; centred in the sky, the words at the foot: low beside them, the first screen was bottom-heavy) */
+.device { position: relative; }
+.device .frame { width: 100%; height: auto; display: block; }
+.device .screen, .device .poster { position: absolute; display: block; max-width: none; height: auto; }   /* (placed by media/frame.css) */
+.device .screen { opacity: 0; transition: opacity .5s var(--ease); }
+.device .screen.on { opacity: 1; }
+/* under the MacBook: the effect playing and the lid's angle, the lid drawn from the side (Apple's frame itself never moves) */
+.readout { margin: 18px 0 0; display: flex; justify-content: center; align-items: center; gap: 12px; color: var(--muted); font: 13px/1.4 var(--mono); }
+.readout b { color: var(--text); font: 600 15px/1.4 var(--sans); min-width: 3.4em; text-align: right; }
+.readout i { font-style: normal; display: inline-block; min-width: 4ch; color: var(--horizon); }   /* (fixed widths, the number left-aligned: the line never shifts) */
+.gauge { flex: none; overflow: visible; }
+.gauge path { fill: none; stroke-linecap: round; }
+.gauge .deck { stroke: var(--muted); stroke-width: 3; }
+.gauge .start { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 4; opacity: .7; }
+.gauge .lid { stroke: var(--horizon); stroke-width: 3; }
+@media (max-width: 1100px) { .hero-in { grid-template-columns: 1fr; padding-top: 80px; gap: 30px; } .hero-fig { order: -1; justify-self: center; max-width: 760px; } }
 .hero h1 { font: italic 400 clamp(72px, 12vw, 168px)/.92 var(--serif); letter-spacing: -.01em; }   /* (as Afterglow's: an italic name over a plain line) */
 .lede { margin-top: 14px; font: 400 clamp(18px, 1.9vw, 22px)/1.4 var(--sans); color: var(--horizon); max-width: 28ch; }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; margin: 26px 0 14px; }
@@ -83,13 +95,12 @@ em { font-style: italic; color: var(--horizon); }
 .cta + .fine { margin-top: 26px; }
 .measured { margin-top: 18px; }
 /* (the horizon just under the buttons, the small print below it: across them it read as a mistake) */
-@media (max-width: 760px) { .macbook { width: 100vw; right: 0; bottom: 55%; }   /* (above the title on a phone, close to it) */
-  .cta a { flex: 1 1 100%; justify-content: center; }
+@media (max-width: 760px) { .cta a { flex: 1 1 100%; justify-content: center; }
   .sky { background: radial-gradient(60% 40% at 50% 78%, rgb(111 136 230 / .45), transparent 70%),
     linear-gradient(180deg, #0c1440 0%, #1a2862 42%, #2a3f8e 68%, #3a4ea2 80%, #34478f 86%, #253371 91%, #172051 95%, #0e1430 98.4%, #0a0e1c 100%); }
   .haze { top: 86%; }
   .moon { display: none; }   /* (on a phone it peeked from behind the lid's corner) */
-  .hero-copy { padding-bottom: 96px; }
+  .hero-in { width: calc(100% - 36px); padding-bottom: 72px; }
   .cta + .fine { margin-top: 30px; } }
 
 /* ---- sections ---- */
@@ -100,16 +111,12 @@ section.wrap { padding-block: clamp(56px, 9vw, 110px) 0; }
 .grid { list-style: none; padding: 0; margin: 34px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; }
 .grid li { flex: 0 0 calc((100% - 18px) / 2); }   /* (two across, large enough to read each effect; no box round the bezel) */
 .grid li.feature { flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: center; }   /* (Card, the default, a column wide, its words in the column beside it: no row left with one) */
-.grid li.feature picture { margin: 0; }
 .grid li.feature .say { padding: 0 0 0 24px; }
 .grid li.feature p { padding: 0; font-size: 18px; }
 .grid li.feature p.rules { margin-top: 16px; font-size: 16px; }
 .grid li.feature p b { font-size: 22px; margin-bottom: 6px; }
 .rule { margin: 30px auto 0; max-width: 66ch; text-align: center; color: var(--muted); font-size: 17px; }
-.grid img { width: 100%; aspect-ratio: 1200 / 780; object-fit: cover; border-radius: 5px; }
-.grid picture { display: block; margin: 0; padding: 7px; border-radius: 12px; background: linear-gradient(180deg, #2d3448, #1c2131); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07); }   /* (a screen's bezel: without it, the effects' black read as a picture that failed to load) */
-.grid li.hold picture { margin: 0; padding: 0; background: none; box-shadow: none; }
-.grid li.hold img { border-radius: 0; }
+.grid .device { margin: 0; }   /* (each effect on Apple's MacBook Pro, at one scale: no box round it) */
 .grid p { padding: 12px 4px 0; color: var(--muted); font-size: 15.5px; }
 .grid p b { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }
 .lead { margin-top: 16px; max-width: 66ch; color: var(--muted); font-size: 18px; }
@@ -141,6 +148,7 @@ section.wrap { padding-block: clamp(56px, 9vw, 110px) 0; }
 @media (max-width: 600px) { .tidewall { flex-direction: column; align-items: flex-start; } }
 .foot { padding: clamp(64px, 9vw, 110px) 0 48px; color: var(--muted); }
 .foot p + p { margin-top: 10px; }
+.foot .legal { margin-top: 26px; max-width: 92ch; font-size: 11.5px; opacity: .8; }
 .hero .fine a { color: inherit; text-decoration: underline; text-decoration-color: rgb(246 248 255 / .4); text-underline-offset: 3px; }
 .privacy ul { margin: 18px 0 0; padding: 0 0 0 1.1em; max-width: 66ch; color: var(--muted); font-size: 18px; }
 .privacy li + li { margin-top: 8px; }

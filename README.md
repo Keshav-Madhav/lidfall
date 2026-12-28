@@ -2,7 +2,7 @@
 
 <p align="center">Your desktop follows the lid as it closes.</p>
 
-<p align="center"><img src="docs/lidfall.webp" width="760" alt="A MacBook closing its lid three times: its desktop creases like a map, empties from the top down, then tips back like a card"></p>
+<p align="center"><img src="docs/lidfall.webp" width="760" alt="A desktop as the lid closes three times: it creases like a map, drains away from the top down, then tips back like a card"></p>
 
 <p align="center">Free and open source · macOS 14+ · Most Apple silicon MacBooks (see <a href="#get-it">Get it</a>)</p>
 
@@ -43,10 +43,10 @@ Lidfall keeps itself up to date.
 |---|---|
 | **Card** (the default) | Tips back, away from you, pivoting on the hinge |
 | Ghost | Shrinks away, pale and see-through |
-| Hinge | Swells, softens and dims from the top corners |
-| Roll | Rolls away from the top down, leaving the dark behind it |
+| Hinge | Swells toward you from the hinge as the dark closes in |
+| Roll | Rolls up from the top like a poster, leaving the dark behind it |
 | Fold | Creases into panels, like a map |
-| Drain | Empties from the top down |
+| Drain | Drains away from the top down, like water |
 | Dusk | Night falls from the top, with a soft light along the bottom |
 
 Every effect starts from your desktop exactly as it is and ends in black. It waits until the lid passes the angle you set

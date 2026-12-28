@@ -142,7 +142,7 @@ fragment float4 ghost(ARGS) {
     OUTK2(col, 1 - pow(smoothstep(0.72, 1.0, p), 1.4))
 }
 
-// Hinge: the desktop swells from the hinge and goes soft, and the dark comes in from the top corners.
+// Hinge: the desktop swells from the hinge and goes soft, and the dark closes in on the middle of the hinge.
 fragment float4 hinge(ARGS) {
     EXACT
     float2 uv = in.pos.xy / u.size;
@@ -155,11 +155,13 @@ fragment float4 hinge(ARGS) {
     // the dark closes in from every edge toward the middle of the hinge, soft all round (it came down from the top
     // until 2026-12-25, and critics took it for Dusk with a blur: 6 and 7 of 10 alike)
     float reach = mix(1.75, 0.05, pow(p, 0.8));                       // how far from the hinge the light still reaches
-    float dark = smoothstep(reach - 0.55, reach + 0.25, length(d * float2(1.2, 0.65)));   // (from the sides more than the top: from the top it was Dusk again)
-    col *= (1 - mix(0.75, 1.0, u.shadow) * dark) * (1 - u.shadow * 0.25 * p);
+    float dark = smoothstep(reach - 0.24, reach + 0.12, length(d * float2(1.2, 0.65)));   // (from the sides more than the top: from the top it was Dusk again;
+                                                                      // its edge soft but clear, an arch of light sinking into the hinge)
+    col *= (1 - mix(0.75, 1.0, u.shadow) * dark) * (1 - u.shadow * 0.15 * p);
     // the brightest things dim first, so a soft white window never glows in the dark (critics: "a glowing grey slab")
-    col /= 1 + lum(col) * 3.0 * smoothstep(0.1, 0.55, p);
-    col *= 1 - 0.45 * smoothstep(0.2, 0.75, p);                       // and it all dims as it goes, ahead of the blur
+    col /= 1 + lum(col) * 1.6 * smoothstep(0.1, 0.55, p);
+    col *= 1 - 0.2 * smoothstep(0.2, 0.75, p);                        // and a little all over (more, and the light's shape was lost:
+                                                                      // "a zoom and a fade", "like Dusk", to critics on the site)
     OUT(col)
 }
 
@@ -190,12 +192,12 @@ fragment float4 card(ARGS) {
     OUT(c * rim)
 }
 
-// Roll: the sheet rolls up from the top onto a roll that grows as it travels down to the hinge.
+// Roll: the sheet rolls up from the top onto a roll that grows as it travels down to the hinge, the desktop wound round it.
 fragment float4 roll(ARGS) {
     EXACT
     float2 uv = in.pos.xy / u.size;
     float p = u.progress, v = uv.y;
-    float R0 = 0.003, R = R0 + 0.009 * p * mix(0.6, 1.4, u.strength); // (slim: a fat tube read as a pipe, then as a grey toolbar)
+    float R0 = 0.003, R = R0 + 0.012 * p * mix(0.6, 1.4, u.strength); // (slim: a fat tube read as a pipe, then as a grey toolbar)
     float vc = p * (1 + 2 * R0) - R0;                                 // where the roll touches the sheet
     float aa = 1.5 / u.size.y;                                        // a pixel and a half: the roll's edges, never stepped
     float3 col = 0;
@@ -203,18 +205,19 @@ fragment float4 roll(ARGS) {
     // the roll's shadow on the sheet still to come: dark at the contact line, soft and short
     float shade = u.shadow * 0.8 * exp(-max(v - vc - R, 0.0) / (0.03 + 0.025 * p)) * saturate(p * 8);   // 3 to 5% of the screen
     if (v > vc + R) col = sheet * (1 - shade);
-    else if (v >= vc - R - aa) {                                      // the roll: the back of the sheet, wound up
+    else if (v >= vc - R - aa) {                                      // the roll: the desktop itself, wound up printed side out
         float s = clamp((vc - v) / R, -1.0, 1.0);
         float psi = M_PI_F - asin(s);                                 // round from the contact line
         float mat = vc - R * psi;                                     // the sheet wound to here
         float nz = -cos(psi), ny = sin(psi);                          // facing you; facing up
-        // the back of a print: a dark blue grey, lit from above, a thin bright line where it turns toward the light, its
-        // underside in shadow (a lighter grey with a broad shine read as a chrome pipe, then as plastic)
-        float3 paper = float3(0.075, 0.085, 0.11);
-        float lit = 0.35 + 0.65 * saturate(nz * 0.6 + ny * 0.55);
+        // what was just above the contact line runs round the roll, squeezed toward its edges and lit from above as a
+        // cylinder, its underside in shadow: a roll of the desktop, not a band (the plain back of a print, dark, read as a
+        // blind or a wipe on the site; lighter and shiny it read as a chrome pipe, then as plastic)
+        float3 face = mat >= 0 ? desk(src, chain, float2(uv.x, mat), 0.0, u) : float3(0.075, 0.085, 0.11);
+        float lit = 0.42 + 0.58 * saturate(nz * 0.55 + ny * 0.6);
         float wrap = mat < 0 ? 1.0 : 1 - 0.3 * smoothstep(0.88, 1.0, fract(-mat / (2 * M_PI_F * R)));   // where one turn lies on the last
-        float line = exp(-pow((s + 0.6) / 0.25, 2)) * 0.1;            // a soft sheen near its top
-        col = paper * lit * wrap + float3(0.75, 0.8, 0.9) * line;
+        float line = exp(-pow((s - 0.45) / 0.2, 2)) * 0.12;           // a soft sheen where it turns toward the light
+        col = face * lit * wrap * (0.75 + 0.25 * smoothstep(-1.0, -0.3, s)) + float3(0.75, 0.8, 0.9) * line;
         // its two edges blend into what's beside them
         float top = saturate((v - (vc - R - aa)) / aa), bottom = saturate((vc + R - v) / aa);
         col = mix(float3(0), col, top);

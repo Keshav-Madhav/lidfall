@@ -1,2 +1,4 @@
 build/
 .DS_Store
+# the site's pictures in Apple's MacBook Pro frame: made by tools/site-media.sh, published with the site, never committed
+site/media/

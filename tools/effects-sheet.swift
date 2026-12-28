@@ -1,5 +1,5 @@
-// Composes docs/effects.jpg (the README picture) from the site tiles that `Lidfall --check tiles site/img` draws:
-// four across, three centred below, a label under each.   swift tools/effects-sheet.swift site/img docs/effects.jpg
+// Composes docs/effects.jpg (the README picture) from the tiles that `Lidfall --check tiles <folder>` draws:
+// four across, three centred below, a label under each.   swift tools/effects-sheet.swift <folder> docs/effects.jpg
 import AppKit
 let dir = CommandLine.arguments[1], out = CommandLine.arguments[2]
 let names = ["Card", "Ghost", "Hinge", "Roll", "Fold", "Drain", "Dusk"]
