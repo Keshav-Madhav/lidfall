@@ -35,8 +35,8 @@ final class MacBookModel {
         // the deck
         static let pitch = 18.6, keyGap = 2.6, wellMargin = 1.8, wellFromBack = 10.5, wellDepth = 0.95, keyDrop = 0.06
         static let padW = 130.0, padD = 78.5, padFromFront = 10.0
-        static let scoopHalf = 26.0, scoopBack = 4.2, scoopDown = 2.6, scoopSag = 0.35
-        static let grilleW = 8.8
+        static let scoopHalf = 25.5
+        static let grilleW = 10.0
     }
 
     let scene = SCNScene()
@@ -50,18 +50,19 @@ final class MacBookModel {
     let lidBody = SCNNode()
     let keyLight = SCNNode()
     let boxLight = SCNNode()
-    var angle: Double = 110 { didSet { pose() } }
+    var angle: Double = 110 { didSet { pose(); lightKeys() } }
     /// The keyboard's backlight, 0 off to 1: a warm white through the legends and round the keys' edges.
     var backlight: Double = 1 { didSet { lightKeys() } }
-    private let keyTop = MacBookModel.pbr(1, 1, 1, metal: 0, rough: 0.58)
+    private let keyTop = MacBookModel.pbr(1, 1, 1, metal: 0, rough: 0.68)
     private let wellFloor = MacBookModel.pbr(0.012, 0.012, 0.014, metal: 0, rough: 0.85)
-    private let keySide = MacBookModel.pbr(0.03, 0.03, 0.033, metal: 0, rough: 0.7)
+    private let keySide = MacBookModel.pbr(0.02, 0.02, 0.022, metal: 0, rough: 0.7)
     /// A faint pool of the site's blue on the table round the MacBook (hide it on a plain background).
     let floorGlow = SCNNode()
     private func lightKeys() {
-        keyTop.emission.intensity = CGFloat(0.78 * backlight)
-        wellFloor.emission.intensity = CGFloat(0.45 * backlight)
-        keySide.emission.intensity = CGFloat(0.3 * backlight)
+        let b = backlight * min(1, max(0, (angle - 6) / 16))       // (off as the lid comes down, as a real one goes dark)
+        keyTop.emission.intensity = CGFloat(0.78 * b)
+        wellFloor.emission.intensity = CGFloat(0.3 * b)
+        keySide.emission.intensity = CGFloat(0.16 * b)
     }
 
     init(background: Any? = nil) {
@@ -77,8 +78,12 @@ final class MacBookModel {
         SIMD3<Double>(lidBody.simdConvertPosition(SIMD3<Float>(Float(x), Float(y), Float(z)), to: nil))
     }
 
+    /// The shade under a closing lid, on the deck, keys and trackpad (the room's light doesn't know the lid is there).
+    private let underLid = SCNMaterial()
+
     private func pose() {
         lid.eulerAngles = SCNVector3(CGFloat((90 - angle) * .pi / 180), 0, 0)
+        underLid.transparency = CGFloat(0.62 * min(1, max(0, (55 - angle) / 47)))
     }
 
     // MARK: camera
@@ -152,17 +157,19 @@ final class MacBookModel {
         MacBookModel.crisp(keyTop.diffuse); MacBookModel.crisp(keyTop.emission)
         wellFloor.emission.contents = MacBookModel.backlightSpill()
         MacBookModel.crisp(wellFloor.emission)
-        let pad = MacBookModel.pbr(0.06, 0.061, 0.065, metal: 0.0, rough: 0.16)       // (glass: darker and glossier than the deck)
+        let pad = MacBookModel.pbr(0.13, 0.132, 0.138, metal: 0.55, rough: 0.2)       // (glass: the deck's tone, glossier)
         let rubber = MacBookModel.pbr(0.025, 0.025, 0.027, metal: 0, rough: 0.95)
         let grille = MacBookModel.pbr(1, 1, 1, metal: 0.72, rough: aluRough)     // (the deck's own finish round the holes)
         (grille.diffuse.contents, grille.metalness.contents) = MacBookModel.grilleTextures()
         MacBookModel.crisp(grille.diffuse); MacBookModel.crisp(grille.metalness)
+        // (no anisotropy: seen edge-on the holes blur into an even darker strip instead of beating into stripes)
+        grille.diffuse.maxAnisotropy = 1; grille.metalness.maxAnisotropy = 1
 
         // the base
         let base = SCNNode()
         root.addChildNode(base)
         let o = Outline.rounded(Dim.width, Dim.depth, a: Dim.cornerA, e: Dim.cornerN, corner: 0.35, straight: 5, dense: { p in
-            p.y < -Dim.depth / 2 + 0.01 && abs(p.x) < Dim.scoopHalf + 2   // (the front edge's middle: the scoop)
+            p.y < -Dim.depth / 2 + 0.01 && abs(p.x) < Dim.scoopHalf + 3   // (the front edge's middle: the scoop)
         }, denseStep: 0.2)
         base.addChildNode(node(MacBookModel.baseShell(o), alu))
         base.addChildNode(node(MacBookModel.deckTop(o), alu))
@@ -174,8 +181,8 @@ final class MacBookModel {
         base.addChildNode(node(kb.sides, keySide))
         base.addChildNode(node(kb.tops, keyTop))
         // Touch ID: a glossy black button in a satin ring, unlit
-        let touchTop = MacBookModel.pbr(0.02, 0.02, 0.022, metal: 0, rough: 0.1)
-        let touchRing = MacBookModel.pbr(0.16, 0.16, 0.165, metal: 0.85, rough: 0.3)
+        let touchTop = MacBookModel.pbr(0.0, 0.0, 0.0, metal: 1.0, rough: 0.32)        // (black glass, no backlight)
+        let touchRing = MacBookModel.pbr(0.24, 0.24, 0.25, metal: 1.0, rough: 0.28)
         base.addChildNode(node(kb.touchSides, touchRing))
         base.addChildNode(node(kb.touchTop, touchTop))
         // the trackpad: glass, a hair below the deck in its opening
@@ -215,6 +222,9 @@ final class MacBookModel {
         let lo = Outline.rounded(Dim.width, Dim.lidLen, a: Dim.cornerA, e: Dim.cornerN, corner: 0.35, straight: 5)
         let lidOutline = lo.shifted(SIMD2(0, Dim.lidLen / 2))       // (its bottom end at y = 0)
         body.addChildNode(node(MacBookModel.lidShell(lidOutline), alu))
+        // the hinge's cover: a dark round spine along the lid's bottom end, that turns with it
+        let spine = MacBookModel.pbr(0.05, 0.05, 0.053, metal: 0.6, rough: 0.4)
+        body.addChildNode(node(MacBookModel.barrel(x0: -Dim.width / 2 + 9, x1: Dim.width / 2 - 9, y: Dim.lidT / 2 + 0.05, z: -Dim.lidT / 2, r: Dim.lidT / 2), spine))
         // (unlit, like the screen and its notch: the glass's shine comes from the sheen over all three)
         let glass = SCNMaterial()
         glass.lightingModel = .constant
@@ -231,8 +241,10 @@ final class MacBookModel {
         let sx = Dim.screenW / 2, sTop = Dim.lidLen - Dim.bezelTop, sBottom = sTop - Dim.screenH
         body.addChildNode(node(MacBookModel.quad([SIMD3(-sx, sBottom, 0.05), SIMD3(sx, sBottom, 0.05), SIMD3(sx, sTop, 0.05), SIMD3(-sx, sTop, 0.05)], n: SIMD3(0, 0, 1)), screen))
         // the camera in the notch
-        let lens = MacBookModel.pbr(0.02, 0.025, 0.05, metal: 0, rough: 0.15)
-        body.addChildNode(node(MacBookModel.disc(c: SIMD3(0, sTop - Dim.lensBelow, 0.07), r: 0.5), lens))
+        let lensRing = SCNMaterial(); lensRing.lightingModel = .constant; lensRing.diffuse.contents = NSColor(srgbRed: 0.06, green: 0.06, blue: 0.07, alpha: 1)
+        let lens = SCNMaterial(); lens.lightingModel = .constant; lens.diffuse.contents = NSColor(srgbRed: 0.012, green: 0.014, blue: 0.03, alpha: 1)
+        body.addChildNode(node(MacBookModel.disc(c: SIMD3(0, sTop - Dim.lensBelow, 0.07), r: 0.55), lensRing))
+        body.addChildNode(node(MacBookModel.disc(c: SIMD3(0, sTop - Dim.lensBelow, 0.08), r: 0.42), lens))
         // the glass's reflection, over everything on the lid's face
         let sheen = SCNMaterial()
         sheen.lightingModel = .physicallyBased
@@ -244,6 +256,17 @@ final class MacBookModel {
         let sheenNode = node(MacBookModel.fan(glassRing, z: 0.1, uv: false), sheen)
         sheenNode.renderingOrder = 10
         body.addChildNode(sheenNode)
+
+        underLid.lightingModel = .constant
+        underLid.diffuse.contents = MacBookModel.underLidShade()
+        underLid.transparent.contents = underLid.diffuse.contents
+        underLid.transparencyMode = .aOne
+        underLid.blendMode = .alpha
+        underLid.writesToDepthBuffer = false
+        let ul = node(MacBookModel.quad([SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.front - 2), SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.front - 2),
+                                         SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.back + 2), SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.back + 2)], n: SIMD3(0, 1, 0), uv: true), underLid)
+        ul.renderingOrder = 6
+        root.addChildNode(ul)
 
         // light: a soft key from above for the shadows, and the shadow on the table
         let l = SCNLight()
@@ -329,8 +352,7 @@ final class MacBookModel {
     // MARK: the base's parts
 
     /// The base's sides: from the deck's flat (6.5 mm in from the edge) over a 0.6 mm top edge, down the side, round a
-    /// 2.6 mm bottom edge to the underside. The front edge's middle has the thumb scoop: a shallow concave dip 52 mm
-    /// wide, at most 4.2 mm into the deck and 2.6 mm down the front, fading smoothly to nothing at its ends.
+    /// 2.6 mm bottom edge to the underside. The front edge's middle has the thumb scoop, a shallow dish (below).
     static func baseShell(_ o: Outline) -> Mesh {
         let top = Dim.deckY, bot = Dim.foot, r1 = Dim.topR, r2 = Dim.bottomR
         var prof: [ProfilePt] = []
@@ -341,39 +363,27 @@ final class MacBookModel {
         while y > bot + r2 + 0.2 { prof.append(ProfilePt(off: 0, h: y, nOff: 1, nH: 0)); y -= 1.2 }
         for k in 0...12 { let phi = -Double(k) / 12 * .pi / 2; prof.append(ProfilePt(off: -r2 + r2 * cos(phi), h: bot + r2 + r2 * sin(phi), nOff: cos(phi), nH: sin(phi))) }
         for d in [3.6, 5.0, 6.5] { prof.append(ProfilePt(off: -d, h: bot, nOff: 0, nH: -1)) }
-        // the scoop, along the front edge's middle (outline y = -depth/2, world z = +depth/2): the profile's stretch from
-        // A (5.5 mm in on the deck) to B (4 mm down the front) laid along a shallow concave cut, point for point by
-        // length; at the ends (3 mm) the profile blends back to the plain edge, so they round off without a step
-        func weight(_ x: Double) -> Double {      // (deepest in the middle, fading smoothly to nothing at its ends)
-            let t = abs(x) / Dim.scoopHalf
-            return t >= 1 ? 0 : (1 - t * t) * (1 - t * t)
+        // the scoop: a dish machined into the front edge's middle, an ellipsoid (43.9 mm across, 12 mm in section, its
+        // centre above and in front of the edge) taken out of it: 50 mm wide where it meets the edge, 2.4 mm down the
+        // front and 3.5 mm back into the deck at its middle, its sides arcs. Points inside the ellipsoid are pushed out to
+        // its surface along lines from its centre, so they keep their order (no folds) and the face is one smooth curve.
+        let C = SIMD3(0.0, top + 8.54, Dim.front + 4.93), EA = 43.9, EB = 12.0
+        func dish(_ p: SIMD3<Double>) -> SIMD3<Double>? {
+            let q = p - C
+            let r = ((q.x / EA) * (q.x / EA) + (q.y / EB) * (q.y / EB) + (q.z / EB) * (q.z / EB)).squareRoot()
+            return r < 1 && r > 1e-6 ? C + q / r : nil
         }
-        let s = Dim.scoopBack, h = Dim.scoopDown, sag = Dim.scoopSag
-        var zone: [Int] = [], lens: [Double] = [], acc = 0.0
-        for (j, q) in prof.enumerated() {
-            let inZone = (q.h >= top - 1e-6 && -q.off <= s + 1e-6) || (q.off > -r1 - 1e-6 && q.h >= top - h - 1e-6 && q.nH > -0.5)
-            guard inZone else { continue }
-            if let last = zone.last { acc += simd_length(SIMD2(prof[j].off - prof[last].off, prof[j].h - prof[last].h)) }
-            zone.append(j); lens.append(acc)
-        }
-        let A = SIMD2(-s, top), B = SIMD2(0.0, top - h)
-        let chord = B - A, nIn = simd_normalize(SIMD2(chord.y, -chord.x))   // (away from the edge: deeper)
-        let cut: [SIMD2<Double>] = lens.map { l in let t = l / acc; return A + chord * t + nIn * (sag * 4 * t * (1 - t)) }
         var columns: [[ProfilePt]] = []
         var numeric = Set<Int>()
+        var moved: [Int: [SIMD3<Double>?]] = [:]
         for (i, p) in o.p.enumerated() {
-            let onFront = o.n[i].y < -0.999 && abs(p.y + Dim.depth / 2) < 0.01
-            let w = onFront ? weight(p.x) : 0
-            guard w > 0 else { columns.append(prof); continue }
-            numeric.insert(i)
-            var col = prof
-            for (k, j) in zone.enumerated() {
-                col[j].off = prof[j].off + (cut[k].x - prof[j].off) * w
-                col[j].h = prof[j].h + (cut[k].y - prof[j].h) * w
-            }
-            columns.append(col)
+            columns.append(prof)
+            let onFront = o.n[i].y < -0.999 && abs(p.y + Dim.depth / 2) < 0.01 && abs(p.x) < Dim.scoopHalf + 1
+            guard onFront else { continue }
+            let col: [SIMD3<Double>?] = prof.map { q in dish(SIMD3(p.x + o.n[i].x * q.off, q.h, -(p.y + o.n[i].y * q.off))) }
+            if col.contains(where: { $0 != nil }) { moved[i] = col; numeric.insert(i) }
         }
-        return band(o, columns, numeric: numeric) { p, n, q in
+        return band(o, columns, numeric: numeric, override: moved) { p, n, q in
             (SIMD3(p.x + n.x * q.off, q.h, -(p.y + n.y * q.off)), SIMD3(n.x * q.nOff, q.nH, -n.y * q.nOff))
         }
     }
@@ -474,7 +484,7 @@ final class MacBookModel {
             func rr(_ r: CGRect, _ q: Double) -> CGPath { CGPath(roundedRect: r, cornerWidth: min(q, r.width / 2), cornerHeight: min(q, r.height / 2), transform: nil) }
             // the chamfer: a thin bright ring, brighter along the top (lit from above)
             let ring = open.insetBy(dx: -0.28, dy: -0.28)
-            let g = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.1, green: 0.1, blue: 0.11, alpha: 1), CGColor(srgbRed: 0.42, green: 0.42, blue: 0.44, alpha: 1)] as CFArray, locations: [0, 1])!
+            let g = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.1, green: 0.1, blue: 0.11, alpha: 1), CGColor(srgbRed: 0.27, green: 0.27, blue: 0.28, alpha: 1)] as CFArray, locations: [0, 1])!
             c.saveGState(); c.addPath(rr(ring, rad + 0.28)); c.clip()
             c.drawLinearGradient(g, start: CGPoint(x: 0, y: ring.minY), end: CGPoint(x: 0, y: ring.maxY), options: [])
             c.restoreGState()
@@ -576,13 +586,13 @@ final class MacBookModel {
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!
         let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         // (lit: the legends' light alone, warm white on black, for the emission; unlit: the key's black and its grey ink)
-        c.setFillColor(glow ? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1) : CGColor(srgbRed: 0.034, green: 0.034, blue: 0.037, alpha: 1))
+        c.setFillColor(glow ? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1) : CGColor(srgbRed: 0.02, green: 0.02, blue: 0.022, alpha: 1))
         c.fill(CGRect(x: 0, y: 0, width: W, height: H))
         c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1)        // y down, as z runs toward the front
         let ns = NSGraphicsContext(cgContext: c, flipped: true)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ns
-        let ink = glow ? NSColor(srgbRed: 1.0, green: 0.9, blue: 0.76, alpha: 1) : NSColor(srgbRed: 0.6, green: 0.6, blue: 0.61, alpha: 1)
+        let ink = glow ? NSColor(srgbRed: 1.0, green: 0.94, blue: 0.86, alpha: 1) : NSColor(srgbRed: 0.6, green: 0.6, blue: 0.61, alpha: 1)
         func font(_ mm: Double, _ weight: NSFont.Weight = .regular) -> NSFont {
             let size = CGFloat(mm * s)
             return NSFont(name: weight == .regular ? "HelveticaNeue" : "HelveticaNeue-Medium", size: size) ?? .systemFont(ofSize: size, weight: weight)
@@ -636,9 +646,10 @@ final class MacBookModel {
         c.setBlendMode(.lighten)
         for k in keyLayout() {
             if case .touchID = k.legend { continue }
-            for i in stride(from: 10, through: 0, by: -1) {
-                let g = 1.1 * Double(i) / 10, v = pow(1 - Double(i) / 10, 2.2)
-                let r = CGRect(x: (k.r.minX - well.minX - g) * s, y: (k.r.minY - well.minY - g) * s, width: (k.r.width + 2 * g) * s, height: (k.r.height + 2 * g) * s)
+            for i in stride(from: 12, through: 0, by: -1) {
+                let g = 1.4 * Double(i) / 12, v = 0.85 * pow(1 - Double(i) / 12, 1.8)
+                // (the light leaks most at a key's front edge, the side you look at)
+                let r = CGRect(x: (k.r.minX - well.minX - g) * s, y: (k.r.minY - well.minY - g * 0.55 + 0.25) * s, width: (k.r.width + 2 * g) * s, height: (k.r.height + g * 1.55) * s)
                 c.setFillColor(CGColor(srgbRed: v, green: v * 0.93, blue: v * 0.84, alpha: 1))
                 c.addPath(CGPath(roundedRect: r, cornerWidth: (2.1 + g) * s, cornerHeight: (2.1 + g) * s, transform: nil)); c.fillPath()
             }
@@ -801,19 +812,33 @@ final class MacBookModel {
         func make(_ bg: Double, _ hole: Double) -> CGImage {
             let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             c.setFillColor(CGColor(srgbRed: bg, green: bg * 1.01, blue: bg * 1.083, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
-            c.setFillColor(CGColor(srgbRed: hole, green: hole, blue: hole, alpha: 1))
-            let pitch = 0.9, r = 0.31
+            let pitch = 0.9, r = 0.3
             var row = 0
             var y = 1.2
             while y < Double(H) / s - 1.2 {
                 var x = 0.9 + (row % 2 == 0 ? 0 : pitch / 2)
-                while x < Dim.grilleW - 0.85 { c.fillEllipse(in: CGRect(x: (x - r) * s, y: (y - r) * s, width: 2 * r * s, height: 2 * r * s)); x += pitch }
+                while x < Dim.grilleW - 0.85 {
+                    // (soft-edged holes: less fine detail to beat against the pixels)
+                    let g = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: hole, green: hole, blue: hole, alpha: 1), CGColor(srgbRed: hole, green: hole, blue: hole, alpha: 0)] as CFArray, locations: [0.55, 1])!
+                    c.drawRadialGradient(g, startCenter: CGPoint(x: x * s, y: y * s), startRadius: 0, endCenter: CGPoint(x: x * s, y: y * s), endRadius: r * s * 1.25, options: [])
+                    x += pitch
+                }
                 y += pitch * 0.866; row += 1
             }
             return c.makeImage()!
         }
         // (metalness as a grey image: the aluminium's 0.62 round the holes, 0 in them)
-        return (make(0.168, 0.008), make(0.72, 0))
+        return (make(0.168, 0.0), make(0.72, 1.0))
+    }
+
+    /// The shade under a closing lid: darkest at the hinge, lighter toward the front, the deck's rounded corners.
+    static func underLidShade() -> CGImage {
+        let W = 616, H = 434      // 2 px a millimetre
+        let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.addPath(CGPath(roundedRect: CGRect(x: 4, y: 4, width: W - 8, height: H - 8), cornerWidth: 18, cornerHeight: 18, transform: nil)); c.clip()
+        let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: [CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1), CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45)] as CFArray, locations: [0, 1])!
+        c.drawLinearGradient(g, start: CGPoint(x: 0, y: H), end: CGPoint(x: 0, y: 0), options: [])     // (image top: the back)
+        return c.makeImage()!
     }
 
     /// A soft shadow where the base meets the table: the footprint, blurred.
@@ -829,7 +854,7 @@ final class MacBookModel {
         }
         // a wide soft falloff, then a tight dark core right at the edge (the 1.5 mm gap under the base)
         for i in 0..<30 { let t = Double(i) / 29; layer(2 + 34 * (1 - t), 0.028) }
-        for i in 0..<12 { let t = Double(i) / 11; layer(-4 + 6.5 * (1 - t), 0.09) }
+        for i in 0..<14 { let t = Double(i) / 13; layer(-4 + 5.5 * (1 - t), 0.11) }
         return c.makeImage()!
     }
 
@@ -838,14 +863,15 @@ final class MacBookModel {
     static func environment() -> CGImage {
         let W = 2048, H = 1024
         var px = [UInt8](repeating: 255, count: W * H * 4)
-        func box(_ d: SIMD3<Double>, center: SIMD3<Double>, halfW: Double, halfH: Double, soft: Double) -> Double {
+        func box(_ d: SIMD3<Double>, center: SIMD3<Double>, halfW: Double, halfH: Double, soft: Double, tilt: Double = 0) -> Double {
             // a rectangle on the sphere around `center`, in angles; soft edges
             let c = simd_normalize(center)
             let right = simd_normalize(simd_cross(SIMD3(0, 1, 0), c).x == 0 && simd_cross(SIMD3(0, 1, 0), c).z == 0 ? SIMD3(1, 0, 0) : simd_cross(SIMD3(0, 1, 0), c))
             let up = simd_cross(c, right)
             let dc = simd_dot(d, c)
             if dc <= 0 { return 0 }
-            let x = atan2(simd_dot(d, right), dc), y = atan2(simd_dot(d, up), dc)
+            let x0 = atan2(simd_dot(d, right), dc), y0 = atan2(simd_dot(d, up), dc)
+            let x = x0 * cos(tilt) - y0 * sin(tilt), y = x0 * sin(tilt) + y0 * cos(tilt)
             func edge(_ v: Double, _ h: Double) -> Double { let t = (h - abs(v)) / soft; return t >= 1 ? 1 : t <= -1 ? 0 : 0.5 + 0.5 * sin(t * .pi / 2) }
             return edge(x, halfW) * edge(y, halfH)
         }
@@ -859,7 +885,8 @@ final class MacBookModel {
                 // touch lighter near the horizon (a table catching the light), so the sides show soft reflections
                 var c: SIMD3<Double>
                 if d.y >= 0 { let t = pow(1 - d.y, 3); c = SIMD3(0.010, 0.011, 0.015) + SIMD3(0.022, 0.024, 0.032) * t }
-                else { let t = pow(1 + d.y, 4); c = SIMD3(0.008, 0.008, 0.010) + SIMD3(0.05, 0.052, 0.06) * t }
+                else { let t = pow(1 + d.y, 4); c = SIMD3(0.008, 0.008, 0.010) + SIMD3(0.05, 0.052, 0.06) * t
+                       c += SIMD3(0.34, 0.34, 0.36) * exp(-pow((d.y + 0.12) / 0.11, 2)) }   // (a pale table edge: the sides' soft gradient)
                 // a pale card on the table in front, lighting the front and the sides from below
                 c += SIMD3(0.2, 0.2, 0.21) * box(d, center: SIMD3(-0.2, -0.35, 0.9), halfW: 1.1, halfH: 0.32, soft: 0.4)
                 // overhead soft box: the top edges' highlight
@@ -869,7 +896,7 @@ final class MacBookModel {
                 // a rim from behind on the left
                 c += SIMD3(0.3, 0.3, 0.32) * box(d, center: SIMD3(-0.8, 0.3, -0.55), halfW: 0.2, halfH: 0.3, soft: 0.2)
                 // the tall soft panel in front on the right that the glass shows, as a soft band across the screen
-                c += SIMD3(0.42, 0.42, 0.43) * box(d, center: SIMD3(0.52, 0.2, 0.83), halfW: 0.06, halfH: 0.5, soft: 0.1)
+                c += SIMD3(1.0, 1.0, 1.0) * box(d, center: SIMD3(0.58, 0.32, 0.75), halfW: 0.06, halfH: 0.6, soft: 0.1, tilt: 0.6)
                 let i = (row * W + col) * 4
                 px[i] = toSRGB(c.x); px[i + 1] = toSRGB(c.y); px[i + 2] = toSRGB(c.z)
             }
@@ -886,6 +913,20 @@ final class MacBookModel {
         let uvs: [SIMD2<Double>] = [SIMD2(0, 1), SIMD2(1, 1), SIMD2(1, 0), SIMD2(0, 0)]
         let i = c.indices.map { m.add(c[$0], n, uv ? uvs[$0] : .zero) }
         m.tri(i[0], i[1], i[2]); m.tri(i[0], i[2], i[3])
+        return m
+    }
+
+    /// A cylinder along x (its ends closed), axis at (y, z).
+    static func barrel(x0: Double, x1: Double, y: Double, z: Double, r: Double) -> Mesh {
+        var m = Mesh()
+        let n = 48
+        var a: [UInt32] = [], b: [UInt32] = []
+        for k in 0..<n { let t = Double(k) / Double(n) * 2 * .pi, d = SIMD3(0, cos(t), sin(t))
+            a.append(m.add(SIMD3(x0, y, z) + d * r, d)); b.append(m.add(SIMD3(x1, y, z) + d * r, d)) }
+        for k in 0..<n { let k2 = (k + 1) % n; m.tri(a[k], b[k], b[k2]); m.tri(a[k], b[k2], a[k2]) }
+        for (x, s) in [(x0, -1.0), (x1, 1.0)] {
+            m = m.merged(with: fan((0..<n).map { k in let t = Double(k) / Double(n) * 2 * .pi; return SIMD3(x, y + cos(t) * r, z + sin(t) * r) }, n: SIMD3(s, 0, 0)))
+        }
         return m
     }
 
@@ -917,10 +958,14 @@ final class MacBookModel {
     }
 
     /// A band round an outline: one profile per outline point (all the same length), placed by `place`.
-    static func band(_ o: Outline, _ cols: [[ProfilePt]], numeric: Set<Int>, place: (SIMD2<Double>, SIMD2<Double>, ProfilePt) -> (SIMD3<Double>, SIMD3<Double>)) -> Mesh {
+    static func band(_ o: Outline, _ cols: [[ProfilePt]], numeric: Set<Int>, override: [Int: [SIMD3<Double>?]] = [:],
+                     place: (SIMD2<Double>, SIMD2<Double>, ProfilePt) -> (SIMD3<Double>, SIMD3<Double>)) -> Mesh {
         let nu = o.p.count, nv = cols[0].count
         var P = [SIMD3<Double>](repeating: .zero, count: nu * nv), N = P
-        for i in 0..<nu { for j in 0..<nv { let (p, n) = place(o.p[i], o.n[i], cols[i][j]); P[i * nv + j] = p; N[i * nv + j] = simd_normalize(n) } }
+        for i in 0..<nu { for j in 0..<nv {
+            let (p, n) = place(o.p[i], o.n[i], cols[i][j])
+            P[i * nv + j] = override[i]?[j] ?? p; N[i * nv + j] = simd_normalize(n)
+        } }
         // where the profile was reshaped (the scoop), normals from the surface itself
         for i in numeric {
             let a = (i + nu - 1) % nu, b = (i + 1) % nu
