@@ -26,7 +26,7 @@ enum Effect: String, CaseIterable, Identifiable {
 enum CaptureMode: String, CaseIterable, Identifiable {
     case live = "Live", still = "Still"
     var id: String { rawValue }
-    var label: String { self == .live ? "Live" : "Still frame (lighter)" }
+    var label: String { self == .live ? "Live" : "Still frame" }
 }
 
 /// Lidfall's settings. The agent is the only process that writes them (the panel and Tidewall send `set` and read the
@@ -119,20 +119,23 @@ extension Settings {
     /// Every setting Tidewall can see and change, in the panel's order. (enabled is the main switch.)
     static let fields: [Field] = [
         Field(key: "enabled", label: "Lidfall", kind: .toggle, help: "Off: nothing runs and nothing is captured."),
+        // the Effect page's card
         Field(key: "effect", label: "Effect", kind: .choice(Effect.allCases.map(\.rawValue)),
-              help: "Dusk needs no permission. The others bend a picture of your desktop, so they need Screen Recording."),
+              help: "How your desktop moves as the lid closes. All but Dusk need Screen Recording."),
         Field(key: "strength", label: "Strength", kind: .slider(0...1), help: "How far the effect goes at each angle."),
-        Field(key: "startAngle", label: "Starts below", kind: .slider(40...140),
-              help: "The lid angle where it begins. It also waits for the lid to drop 3° from where it rested, so a nudge does nothing."),
-        Field(key: "clearWhenStill", label: "Clear when still", kind: .toggle, help: "Hold the lid still at any angle and your desktop comes back."),
-        Field(key: "stillDelay", label: "After", kind: .slider(1...5), help: "How long the lid holds still before your desktop comes back."),
-        Field(key: "softness", label: "Softness", kind: .slider(0...1), help: "How soft your desktop goes as the lid comes down."),
-        Field(key: "shadow", label: "Shadow", kind: .slider(0...1), help: "How dark it gets toward the edges as the lid comes down."),
+        Field(key: "softness", label: "Blur", kind: .slider(0...1), help: "How soft your desktop goes as the lid comes down."),
+        Field(key: "shadow", label: "Shadow", kind: .slider(0...1), help: "How dark the edges of your desktop get."),
+        // Settings: when it plays
+        Field(key: "startAngle", label: "Starts below", kind: .slider(40...140), help: "The lid angle where the effect begins."),
+        Field(key: "clearWhenStill", label: "Clear when the lid stops", kind: .toggle,
+              help: "Hold the lid still at any angle and your desktop comes back."),
+        Field(key: "stillDelay", label: "Clear after", kind: .slider(1...5), help: "How long the lid stays still before your desktop comes back."),
+        // while the lid closes
         Field(key: "capture", label: "Desktop", kind: .choice(CaptureMode.allCases.map(\.rawValue)),
-              help: "Live: your desktop keeps moving while you fold, a playing video too. Still frame: one picture as the fold starts, lighter on your Mac.",
+              help: "Live: windows and videos keep moving as the lid closes. Still frame: one picture, taken as the lid starts to close, which uses less power.",
               words: CaptureMode.allCases.map(\.label)),
         Field(key: "smoothness", label: "Smoothness", kind: .choice(["Display", "60"]),
-              help: "Match display: as smooth as your display on power, 60 Hz on battery.", words: ["Match display", "60 Hz"]),
+              help: "Automatic: as smooth as your display when plugged in, 60 Hz on battery.", words: ["Automatic", "60 Hz"]),
         Field(key: "autoUpdate", label: "Check for updates automatically", kind: .toggle,
               help: "Looks for a new version on GitHub at launch and every 6 hours, and installs it while you’re away. Off: only when you ask."),
     ]
