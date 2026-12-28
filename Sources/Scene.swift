@@ -2,11 +2,11 @@ import AppKit
 import Metal
 import simd
 
-/// The settings window's MacBook, drawn by the GPU at any lid angle: a 14-inch MacBook Pro in three-quarter view whose
-/// screen plays the effect on your wallpaper. The parts that never move (its shadow on the table, the base, the keyboard
-/// deck, the hinge) are one picture made once per size; the lid's shell, its screen, its glass and the shadow it casts
-/// on the keys are quads put in place by the camera each frame (Preview.metal), so a drag moves the lid by any amount,
-/// not in steps. The same code draws the window's live preview and the pictures the checks and critics look at.
+/// The settings window's MacBook, drawn by the GPU at any lid angle: a 14-inch MacBook Pro front on (MacBook) whose
+/// screen plays the effect on your wallpaper. Every part is a quad put in place by the camera each frame, and what's on
+/// it is worked out per pixel (Preview.metal): no pictures of the MacBook at all, so nothing is ever scaled or blurred,
+/// and a drag moves the lid by any amount, not in steps. Drawn at the display's own scale (1x or 2x) with 4x
+/// multisampling. The same code draws the window's live preview and the pictures the checks and critics look at.
 final class Scene {
     /// The size drawn, in pixels, and the camera.
     let size: CGSize
@@ -14,7 +14,7 @@ final class Scene {
     private let renderer: Renderer
     private let quad: MTLRenderPipelineState
     private let device: MTLDevice
-    private let base: MTLTexture, face: MTLTexture, shell: MTLTexture, back: MTLTexture, edge: MTLTexture, glow: MTLTexture
+    private let glow: MTLTexture
     /// The effect's own target, and the desktop it bends (with its blur chain).
     private let screen: MTLTexture
     private let deskPixels: CVPixelBuffer, desk: MTLTexture, deskKeep: CVMetalTexture, chain: MTLTexture
@@ -22,12 +22,31 @@ final class Scene {
     private var msaa: MTLTexture?
     static let samples = 4
     /// The window's preview, in points.
-    static let pointSize = CGSize(width: 520, height: 372)
+    static let pointSize = CGSize(width: 520, height: 392)
+    /// Room kept clear round the MacBook, in points of a picture `pointSize` big: the readout and its label above it, a
+    /// hint below it.
+    struct Margins { var top = 48.0, bottom = 40.0, side = 12.0 }
 
-    /// `desktop`: the picture on its screen (640 × 416 is plenty for the size it's shown at).
-    init(renderer: Renderer, size: CGSize, desktop: CVPixelBuffer) throws {
+    /// The camera for a picture this size (pixels), the MacBook as large as the margins allow.
+    static func camera(_ size: CGSize, _ m: Margins = Margins()) -> MacBook.Camera {
+        let k = Double(size.width / pointSize.width)
+        return .front(size, top: m.top * k, bottom: m.bottom * k, side: m.side * k)
+    }
+
+    /// The screen's size on the picture at its largest, in pixels (its own shape, 3024 × 1964): the desktop and the
+    /// effect are drawn this big, so the screen is never magnified.
+    static func screenPixels(_ size: CGSize, _ m: Margins = Margins()) -> (Int, Int) {
+        let c = camera(size, m), f = MacBook.frame(96), M = MacBook.self
+        let a = M.add(M.add(f.hinge, M.mul(f.X, M.screenX)), M.mul(f.L, M.lidH - M.screenY))
+        let w = abs(c.p(M.add(a, M.mul(f.X, M.screenW))).x - c.p(a).x) * 1.04
+        let W = Int((w / 2).rounded(.up)) * 2
+        return (W, Int((Double(W) * 1964 / 3024 / 2).rounded(.up)) * 2)
+    }
+
+    /// `desktop`: the picture on its screen (`screenPixels` big is plenty).
+    init(renderer: Renderer, size: CGSize, desktop: CVPixelBuffer, margins: Margins = Margins()) throws {
         (self.renderer, self.size, device) = (renderer, size, renderer.device)
-        cam = .window(size)
+        cam = Scene.camera(size, margins)
         guard let url = Bundle.main.url(forResource: "Preview", withExtension: "metal") else { throw Failure("Preview.metal is missing") }
         let lib = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)
         let d = MTLRenderPipelineDescriptor()
@@ -40,15 +59,7 @@ final class Scene {
         (c.sourceRGBBlendFactor, c.sourceAlphaBlendFactor) = (.one, .one)
         (c.destinationRGBBlendFactor, c.destinationAlphaBlendFactor) = (.oneMinusSourceAlpha, .oneMinusSourceAlpha)
         quad = try device.makeRenderPipelineState(descriptor: d)
-        // the pictures that never change
-        let loader = MTKLoader(device: renderer.device)
-        func tex(_ img: CGImage, mip: Bool = true) throws -> MTLTexture { try loader.texture(img, mipmapped: mip) }
-        base = try tex(MacBook.base(size: size, cam: cam, hinge: true), mip: false)
-        face = try tex(MacBook.glass())
-        shell = try tex(MacBook.roundedPanel(colors: [MacBook.aluFace, MacBook.aluTop, MacBook.aluLit]))
-        back = try tex(MacBook.roundedPanel(colors: [MacBook.aluFace, MacBook.col(0x262c3a), MacBook.col(0x2d3444)]))
-        edge = try tex(MacBook.roundedPanel(colors: [MacBook.aluFront, MacBook.aluFront]))
-        glow = try tex(MacBook.glowSpot())
+        glow = try MTKLoader(device: renderer.device).texture(MacBook.glowSpot(), mipmapped: false)
         // the effect's target and the desktop under it
         let w = CVPixelBufferGetWidth(desktop), h = CVPixelBufferGetHeight(desktop)
         let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: w, height: h, mipmapped: false)
@@ -62,7 +73,7 @@ final class Scene {
         viewProj = Scene.matrix(cam, size)
     }
 
-    /// The camera as a clip-space matrix: the same projection as MacBook.Camera.p, so CG and the GPU agree exactly.
+    /// The camera as a clip-space matrix: the same projection as MacBook.Camera.p, so the CPU and the GPU agree exactly.
     static func matrix(_ c: MacBook.Camera, _ size: CGSize) -> simd_float4x4 {
         let W = Double(size.width), H = Double(size.height), s = c.scale
         func row(_ v: MacBook.V3) -> SIMD4<Double> { SIMD4(v.x, v.y, v.z, -MacBook.dot(v, c.eye)) }
@@ -78,6 +89,7 @@ final class Scene {
         var corners: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
         var viewProj: simd_float4x4
         var tint: SIMD4<Float>, tint2: SIMD4<Float>, extra: SIMD4<Float>
+        var rect: SIMD4<Float>, shape: SIMD4<Float>
     }
 
     private static func v4(_ v: MacBook.V3) -> SIMD4<Float> { SIMD4(Float(v.x), Float(v.y), Float(v.z), 1) }
@@ -111,109 +123,99 @@ final class Scene {
         pass.colorAttachments[0].storeAction = .multisampleResolve
         guard let e = b.makeRenderCommandEncoder(descriptor: pass) else { return }
         e.setRenderPipelineState(quad)
-        func draw(_ c: [MacBook.V3]?, clip: [SIMD4<Float>]? = nil, kind: Float, tex: MTLTexture? = nil, over: MTLTexture? = nil,
-                  tint: SIMD4<Float> = .one, tint2: SIMD4<Float> = .one, dash: Float = 0, line: Float = 0, opacity: Float = 1) {
-            let k = clip ?? c!.map(Scene.v4)
-            var q = QuadIn(corners: (k[0], k[1], k[2], k[3]), viewProj: clip == nil ? viewProj : matrix_identity_float4x4, tint: tint, tint2: tint2,
-                           extra: SIMD4(kind, dash, line, opacity))
-            e.setVertexBytes(&q, length: MemoryLayout<QuadIn>.stride, index: 0)
-            e.setFragmentBytes(&q, length: MemoryLayout<QuadIn>.stride, index: 0)
-            e.setFragmentTexture(tex ?? base, index: 0)
-            e.setFragmentTexture(over ?? base, index: 1)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-        }
         typealias V = MacBook.V3
         let M = MacBook.self
-        let t = angle * .pi / 180
-        let L = V(x: 0, y: sin(t), z: cos(t)), N = V(x: 0, y: -cos(t), z: sin(t)), X = V(x: 1, y: 0, z: 0)
-        let w = M.width, d = M.depth, back = -d / 2
-        let axis = V(x: -w / 2, y: M.baseT + 0.004, z: back + 0.006)
-        let hinge = M.add(axis, M.mul(L, 0.012))
-        // 1. the base, its deck and its shadow, as made once
-        draw(nil, clip: [SIMD4(-1, -1, 0, 1), SIMD4(1, -1, 0, 1), SIMD4(1, 1, 0, 1), SIMD4(-1, 1, 0, 1)], kind: 0, tex: base)
-        // 2. the screen's light on the keys, fading as the lid comes down
-        let glowA = Float(0.45 * (1 - p)) * 0.5
+        /// A quad: corners bottom left, bottom right, top right, top left; `rect` its own coordinates (top left, bottom
+        /// right, y down); `shape` per kind.
+        func draw(_ c: [V], kind: Float, tex: MTLTexture? = nil, over: MTLTexture? = nil, tint: SIMD4<Float> = .one, tint2: SIMD4<Float> = .one,
+                  rect: SIMD4<Float> = SIMD4(0, 0, 1, 1), shape: SIMD4<Float> = .zero, dash: Float = 0, line: Float = 0, opacity: Float = 1) {
+            let k = c.map(Scene.v4)
+            var q = QuadIn(corners: (k[0], k[1], k[2], k[3]), viewProj: viewProj, tint: tint, tint2: tint2, extra: SIMD4(kind, dash, line, opacity), rect: rect, shape: shape)
+            e.setVertexBytes(&q, length: MemoryLayout<QuadIn>.stride, index: 0)
+            e.setFragmentBytes(&q, length: MemoryLayout<QuadIn>.stride, index: 0)
+            e.setFragmentTexture(tex ?? glow, index: 0)
+            e.setFragmentTexture(over ?? glow, index: 1)
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        }
+        let w = M.width, d = M.depth, back = -d / 2, front = d / 2, m = 0.004            // (m: room round a part for its soft edge)
+        let f = M.frame(angle), L = f.L, N = f.N, X = f.X, hinge = f.hinge
+        /// A rectangle on the lid's plane (at `fr`), its own coordinates from the lid's top left corner, y down, `m` larger all round.
+        func lidQuad(_ fr: (hinge: V, L: V, X: V, N: V), out: Double = 0) -> [V] {
+            let o = M.sub(fr.hinge, M.mul(fr.N, out))
+            return [M.add(o, M.add(M.mul(fr.X, -m), M.mul(fr.L, -m))), M.add(o, M.add(M.mul(fr.X, w + m), M.mul(fr.L, -m))),
+                    M.add(o, M.add(M.mul(fr.X, w + m), M.mul(fr.L, M.lidH + m))), M.add(o, M.add(M.mul(fr.X, -m), M.mul(fr.L, M.lidH + m)))]
+        }
+        /// The lid's aluminium shell, where its back is, a hair larger all round than the glass: what shows of it round the
+        /// face is the lid's thickness and rim, an even edge at any angle (the same size, its corners and the face's crossed
+        /// and showed as forked tips when the lid was nearly shut, to critics).
+        let g = 0.0025
+        func shellQuad(_ fr: (hinge: V, L: V, X: V, N: V)) -> [V] {
+            let o = M.sub(M.sub(M.sub(fr.hinge, M.mul(fr.N, M.lidT)), M.mul(fr.X, g)), M.mul(fr.L, g))
+            return [M.add(o, M.add(M.mul(fr.X, -m), M.mul(fr.L, -m))), M.add(o, M.add(M.mul(fr.X, w + 2 * g + m), M.mul(fr.L, -m))),
+                    M.add(o, M.add(M.mul(fr.X, w + 2 * g + m), M.mul(fr.L, M.lidH + 2 * g + m))), M.add(o, M.add(M.mul(fr.X, -m), M.mul(fr.L, M.lidH + 2 * g + m)))]
+        }
+        let shellRect = SIMD4<Float>(Float(-m), Float(-m), Float(w + 2 * g + m), Float(M.lidH + 2 * g + m))
+        let shellShape = SIMD4<Float>(Float(w + 2 * g), Float(M.lidH + 2 * g), Float(M.lidCorner + g), Float(0.008 + g))
+        let lidRect = SIMD4<Float>(Float(-m), Float(-m), Float(w + m), Float(M.lidH + m))
+        let lidShape = SIMD4<Float>(Float(w), Float(M.lidH), Float(M.lidCorner), 0.008)   // (its corners: round at the top, tight at the hinge)
+        // 1. its soft shadow on the table
+        let ty = -0.006
+        draw([V(x: -w / 2 - 0.06, y: ty, z: front + 0.07), V(x: w / 2 + 0.06, y: ty, z: front + 0.07), V(x: w / 2 + 0.06, y: ty, z: back - 0.03), V(x: -w / 2 - 0.06, y: ty, z: back - 0.03)],
+             kind: 8, tint: SIMD4(0, 0, 0, 0.5), rect: SIMD4(-0.06, -0.03, Float(w) + 0.06, Float(d) + 0.07), shape: SIMD4(Float(w), Float(d), 0.04, 0.035))
+        // 2. the deck: aluminium, the keyboard, the trackpad
+        let dy = M.baseT
+        draw([V(x: -w / 2 - m, y: dy, z: front + m), V(x: w / 2 + m, y: dy, z: front + m), V(x: w / 2 + m, y: dy, z: back - m), V(x: -w / 2 - m, y: dy, z: back - m)],
+             kind: 7, rect: SIMD4(Float(-m), Float(-m), Float(w + m), Float(d + m)), shape: SIMD4(Float(w), Float(d), Float(M.corner), 0))
+        // the screen's light on the keys, fading as the lid comes down
         let gz = back + 0.03
-        draw([V(x: -w / 2 + 0.04, y: M.baseT + 0.0005, z: gz), V(x: w / 2 - 0.04, y: M.baseT + 0.0005, z: gz),
-              V(x: w / 2 - 0.04, y: M.baseT + 0.0005, z: gz + 0.5), V(x: -w / 2 + 0.04, y: M.baseT + 0.0005, z: gz + 0.5)],
-             kind: 0, tex: glow, tint: Scene.rgba(M.col(0xbfcbff)), opacity: glowA)
-        // 3. the lid's shadow on the deck, deeper as it closes
+        draw([V(x: -w / 2 + 0.04, y: dy + 0.0005, z: gz + 0.5), V(x: w / 2 - 0.04, y: dy + 0.0005, z: gz + 0.5),
+              V(x: w / 2 - 0.04, y: dy + 0.0005, z: gz), V(x: -w / 2 + 0.04, y: dy + 0.0005, z: gz)],
+             kind: 0, tex: glow, tint: Scene.rgba(M.col(0xbfcbff)), opacity: Float(0.45 * (1 - p)) * 0.4)
+        // the lid's shadow on the deck, deeper as it closes
         let under = max(0, min(1, (100 - angle) / 85))
         if under > 0 {
-            let reach = min(d - 0.02, M.lidH * max(0.2, cos(t)) + 0.05)
-            draw([V(x: -w / 2 + 0.02, y: M.baseT + 0.001, z: back + 0.01), V(x: w / 2 - 0.02, y: M.baseT + 0.001, z: back + 0.01),
-                  V(x: w / 2 - 0.02, y: M.baseT + 0.001, z: back + reach), V(x: -w / 2 + 0.02, y: M.baseT + 0.001, z: back + reach)],
+            let reach = min(d - 0.02, M.lidH * max(0.2, cos(angle * .pi / 180)) + 0.05)
+            draw([V(x: -w / 2 + 0.02, y: dy + 0.001, z: back + 0.01), V(x: w / 2 - 0.02, y: dy + 0.001, z: back + 0.01),
+                  V(x: w / 2 - 0.02, y: dy + 0.001, z: back + reach), V(x: -w / 2 + 0.02, y: dy + 0.001, z: back + reach)],
                  kind: 1, tint: SIMD4(0, 0, 0, Float(0.8 * under)), tint2: SIMD4(0, 0, 0, 0))
         }
-        // where the effect starts: a faint tinted plane with a dashed edge, quieter once the lid is well past it (the
-        // window labels it). Behind the lid when the lid is in front of it (below the start angle), over it otherwise.
-        let st = start * .pi / 180, SL = V(x: 0, y: sin(st), z: cos(st))
-        let past = Float(max(0.45, min(1, 1 - (start - angle - 10) / 40)))
-        // (it fades as the lid meets it, so the two never sit on each other; drawn over a lid above the start angle, it's
-        // an outline alone, quieter: its tinted fill there read as a misplaced layer to critics)
-        // (and it shows only once the lid is well clear of it, with its label: near the lid, the label ran into it, and
-        // without it the dashed lid was a stray box, to critics)
-        let meet = Float(max(0, min(1, (start - angle - 3) / 4)))
-        func guide(over: Bool) {
-            func rect2(_ o: V, _ a: V, _ b: V, _ la: Double, _ lb: Double) -> [V] { [o, M.add(o, M.mul(a, la)), M.add(M.add(o, M.mul(a, la)), M.mul(b, lb)), M.add(o, M.mul(b, lb))] }
-            let fill = over ? 0 : past * meet * Float(max(0, min(1, (angle - 30) / 40)))   // (its fill fades as the lid comes down: no empty screen)
-            if fill > 0 { draw(rect2(hinge, X, SL, w, M.lidH), kind: 1, tint: SIMD4(0.56, 0.64, 1, 0.07 * fill), tint2: SIMD4(0.56, 0.64, 1, 0.03 * fill)) }
-            draw(rect2(hinge, X, SL, w, M.lidH), kind: 2, tint: Scene.rgba(M.col(0x8ea2ff), 0.9), dash: 26, line: 0.006, opacity: past * meet * (over ? 0.7 : 1))
+        // the hinge, dark, in the gap between the deck and the lid
+        draw([V(x: -w / 2 + 0.04, y: dy, z: back + 0.008), V(x: w / 2 - 0.04, y: dy, z: back + 0.008),
+              V(x: w / 2 - 0.04, y: dy + 0.02, z: back + 0.008), V(x: -w / 2 + 0.04, y: dy + 0.02, z: back + 0.008)],
+             kind: 1, tint: SIMD4(0.03, 0.03, 0.032, 1), tint2: SIMD4(0.07, 0.07, 0.075, 1))
+        // 3. the base's front: its lit top edge, the thumb scoop, the feet under its ends
+        let bt = Float(M.baseT)
+        draw([V(x: -w / 2 - m, y: -0.008 - m, z: front), V(x: w / 2 + m, y: -0.008 - m, z: front), V(x: w / 2 + m, y: M.baseT + m, z: front), V(x: -w / 2 - m, y: M.baseT + m, z: front)],
+             kind: 6, rect: SIMD4(Float(-m), Float(-m), Float(w + m), bt + 0.008 + Float(m)), shape: SIMD4(Float(w), bt, 0, 0))
+        // where the effect starts: a dashed lid behind the real one, once the lid is well below it (the window labels it)
+        if showGuide && angle < start {
+            let past = Float(max(0.45, min(1, 1 - (start - angle - 10) / 40))), meet = Float(max(0, min(1, (start - angle - 3) / 4)))
+            draw(lidQuad(M.frame(start)), kind: 2, tint: Scene.rgba(M.col(0x8ea2ff), 0.9), rect: lidRect, shape: lidShape, dash: 22, line: 0.0045, opacity: past * meet)
         }
-        // (always behind the lid: above the start angle only what lies outside the lid shows, never a line across its screen)
-        // (below the start angle only: above it the dashed lid hung off the real one as a stray line, to critics)
-        if showGuide && angle < start { guide(over: false) }
-        // 4. the lid
-        let rimO = 0.0025
-        func rect(_ o: V, _ a: V, _ b: V, _ la: Double, _ lb: Double) -> [V] { [o, M.add(o, M.mul(a, la)), M.add(M.add(o, M.mul(a, la)), M.mul(b, lb)), M.add(o, M.mul(b, lb))] }
-        let shellO = M.add(M.sub(M.sub(hinge, M.mul(N, M.lidT)), M.mul(X, rimO)), M.mul(L, -rimO))
+        // 4. the lid: its face (with its top edge's thickness when that faces you) or, nearly shut, its back
         let faceSeen = M.dot(N, M.sub(cam.eye, M.add(hinge, M.mul(L, M.lidH / 2)))) > 0
-        // the lid's thickness: its left side (toward the camera) and its top edge, aluminium, between the glass's plane and
-        // the shell's (without them a lid nearly shut reads as a sheet of paper)
-        let back5 = M.mul(N, -M.lidT), r = M.corner
-        let sideA = M.add(hinge, M.mul(L, r)), sideB = M.add(hinge, M.mul(L, M.lidH - r))
-        let topA = M.add(M.add(hinge, M.mul(L, M.lidH)), M.mul(X, r)), topB = M.add(topA, M.mul(X, w - 2 * r))
-        func wall(_ a: V, _ b: V, _ lit: Bool) {
-            draw([M.add(a, back5), M.add(b, back5), b, a], kind: 1, tint: Scene.rgba(lit ? M.col(0x3a4358) : M.aluFront), tint2: Scene.rgba(lit ? M.col(0x566079) : M.aluFace))
-        }
-        wall(sideA, sideB, false)
-        wall(topA, topB, faceSeen)                                       // (lit only while it faces up: nearly shut, it's the front edge)
         if faceSeen {
-            draw(rect(shellO, X, L, w + 2 * rimO, M.lidH + 2 * rimO), kind: 0, tex: shell)
-            let face = rect(hinge, X, L, w, M.lidH)
-            // the screen inside the glass: 3.5 mm bezels, a deeper chin
-            let side = w * 0.0115, chin = M.lidH * 0.05, top = M.lidH * 0.017
-            let so = M.add(M.add(hinge, M.mul(X, side)), M.mul(L, chin))
-            draw(rect(so, X, L, w - 2 * side, M.lidH - top - chin), kind: 3, tex: screen, over: desk)
-            draw(face, kind: 0, tex: self.face)
-            // the lid's top edge catching the light
-            let e0 = M.add(M.add(M.sub(hinge, M.mul(N, M.lidT * 0.5)), M.mul(L, M.lidH)), M.mul(X, M.corner))
-            draw([e0, M.add(e0, M.mul(X, w - 2 * M.corner)), M.add(M.add(e0, M.mul(X, w - 2 * M.corner)), M.mul(N, M.lidT * 0.5)), M.add(e0, M.mul(N, M.lidT * 0.5))],
-                 kind: 1, tint: Scene.rgba(M.col(0x6a7590), 0.55), tint2: Scene.rgba(M.col(0x6a7590), 0.55))
+            draw(shellQuad(f), kind: 5, tint: SIMD4(0.27, 0.266, 0.275, 1), tint2: SIMD4(0.36, 0.355, 0.365, 1), rect: shellRect, shape: shellShape)
+            draw(lidQuad(f), kind: 4, tex: screen, over: desk, rect: lidRect, shape: lidShape)
         } else {
-            draw(rect(hinge, X, L, w, M.lidH), kind: 0, tex: edge)                 // its edge, seen below the back
-            // a little of the screen's light escaping at the front, drawn before the back so only the gap shows it
-            let a = M.add(M.add(hinge, M.mul(L, M.lidH - 0.004)), M.mul(X, M.corner + 0.03))
+            // nearly shut: its front edge (the top edge, open), lit, under its back; then the back, plain aluminium
+            let a0 = M.add(M.add(hinge, M.mul(L, M.lidH)), M.mul(X, M.lidCorner * 0.5)), a1 = M.add(a0, M.mul(X, w - M.lidCorner))
+            draw([M.sub(a0, M.mul(N, M.lidT)), M.sub(a1, M.mul(N, M.lidT)), a1, a0], kind: 1, tint: SIMD4(0.2, 0.198, 0.205, 1), tint2: SIMD4(0.38, 0.375, 0.385, 1))
+            draw(shellQuad(f), kind: 5, tint: SIMD4(0.2, 0.198, 0.205, 1), tint2: SIMD4(0.26, 0.256, 0.265, 1), rect: shellRect, shape: shellShape)
+            // a little of the screen's light escaping at its front edge
+            let a = M.add(M.add(hinge, M.mul(L, M.lidH - 0.004)), M.mul(X, M.lidCorner + 0.03))
             let g = Float(0.3 * 0.45 * (1 - p) + 0.06)
-            draw([a, M.add(a, M.mul(X, w - 2 * M.corner - 0.06)), M.add(M.add(a, M.mul(X, w - 2 * M.corner - 0.06)), M.mul(L, 0.003)), M.add(a, M.mul(L, 0.003))],
+            draw([a, M.add(a, M.mul(X, w - 2 * M.lidCorner - 0.06)), M.add(M.add(a, M.mul(X, w - 2 * M.lidCorner - 0.06)), M.mul(L, 0.003)), M.add(a, M.mul(L, 0.003))],
                  kind: 1, tint: Scene.rgba(M.col(0xbfcbff), CGFloat(g)), tint2: Scene.rgba(M.col(0xbfcbff), CGFloat(g)))
-            draw(rect(shellO, X, L, w + 2 * rimO, M.lidH + 2 * rimO), kind: 0, tex: self.back)
-            // the back's top edge catching the light
-            let b0 = M.add(M.add(M.sub(hinge, M.mul(N, M.lidT + 0.0005)), M.mul(L, M.lidH - 0.002)), M.mul(X, M.corner))
-            draw([b0, M.add(b0, M.mul(X, w - 2 * M.corner)), M.add(M.add(b0, M.mul(X, w - 2 * M.corner)), M.mul(L, 0.002)), M.add(b0, M.mul(L, 0.002))],
-                 kind: 1, tint: Scene.rgba(M.col(0x7d88a6), 0.5), tint2: Scene.rgba(M.col(0x7d88a6), 0.5))
         }
         e.endEncoding()
     }
 
-    /// Where the dashed lid's top left corner falls in the window's preview, in points from its top left: the label
-    /// goes there.
+    /// Where the dashed lid's top left corner falls in the window's preview, in points from its top left: its label goes there.
     static func startLabel(start: Double) -> CGPoint {
-        let size = CGSize(width: pointSize.width * 2, height: pointSize.height * 2), cam = MacBook.Camera.window(size)
-        let M = MacBook.self, st = start * .pi / 180
-        let axis = M.V3(x: -M.width / 2, y: M.baseT + 0.004, z: -M.depth / 2 + 0.006)
-        let top = M.add(axis, M.mul(M.V3(x: 0, y: sin(st), z: cos(st)), M.lidH + 0.012))       // its top left corner
-        let p = cam.p(top)
+        let size = CGSize(width: pointSize.width * 2, height: pointSize.height * 2), cam = camera(size)
+        let f = MacBook.frame(start)
+        let p = cam.p(MacBook.add(f.hinge, MacBook.mul(f.L, MacBook.lidH)))
         return CGPoint(x: p.x / 2, y: (size.height - p.y) / 2)
     }
 
@@ -242,16 +244,10 @@ private struct MTKLoader {
         let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
         guard let c = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: MacBook.space, bitmapInfo: info) else { throw Failure("no context") }
         c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: w, height: h, mipmapped: mipmapped)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: w, height: h, mipmapped: false)
         d.usage = .shaderRead
         guard let t = device.makeTexture(descriptor: d) else { throw Failure("no texture") }
         t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: px, bytesPerRow: w * 4)
-        if mipmapped, let q = device.makeCommandQueue(), let b = q.makeCommandBuffer(), let blit = b.makeBlitCommandEncoder() {
-            blit.generateMipmaps(for: t)
-            blit.endEncoding()
-            b.commit()
-            b.waitUntilCompleted()
-        }
         return t
     }
 }

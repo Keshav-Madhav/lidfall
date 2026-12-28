@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The window's MacBook is drawn front on, every edge worked out per pixel at your display's own scale: sharp at 1x
+  and 2x, its proportions a 14-inch MacBook Pro's, never cut off at any angle. Hints sit at the top of the preview.
+- Roll winds your desktop round its roll, lit as a cylinder. Hinge's light closes in on the hinge as an arch.
 - The live stream runs at 30 frames a second, at the display's point size: less work for WindowServer and the GPU
   during a fold, the look the same.
 - The window: one note per state with its action, the effect's strength, blur and shadow beside the preview, the

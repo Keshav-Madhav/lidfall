@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-checks=(manifest motion sensor effects passthrough addon shots update resident folds panel preview)
+checks=(manifest motion sensor effects passthrough addon shots update resident folds panel preview scene)
 if [ -n "$only" ]; then IFS=, read -r -a checks <<<"$only"; fi
 
 if $list; then
@@ -64,12 +64,13 @@ run() {   # flavour app name work
     effects) nice -n 10 "$2" --check effects "$4/effects.png" ;;
     shots) nice -n 10 "$2" --check shots "$4/shots" ;;
     preview) nice -n 10 "$2" --check preview "$4/preview.jpg" ;;
+    scene) nice -n 10 "$2" --check scene "$4/scene" ;;
     *) nice -n 10 "$2" --check "$3" ;;
   esac
 }
 makes() {
   case $2 in
-    effects) echo "$1/effects.png" ;; shots) echo "$1/shots/index.html" ;; preview) echo "$1/preview.jpg" ;;
+    effects) echo "$1/effects.png" ;; shots) echo "$1/shots/index.html" ;; preview) echo "$1/preview.jpg" ;; scene) echo "$1/scene/strip-ghost.png" ;;
   esac
 }
 count() { grep -Ec "$1" "$2" || true; }

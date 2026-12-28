@@ -130,18 +130,25 @@ final class PreviewDriver: ObservableObject {
     private let queue = DispatchQueue(label: "app.lidfall.scene", qos: .userInitiated)
     private var making = false
 
-    /// Makes the scene, off the main thread.
-    func make() {
+    /// The display's scale (1 or 2): the scene is drawn at it, so its edges are a pixel wide on either.
+    private(set) var scale: CGFloat = 2
+
+    /// Makes the scene, off the main thread, at `scale` (and again when the window moves to a display of another scale).
+    func make(scale: CGFloat? = nil) {
+        if let scale, scale != self.scale { self.scale = scale; if scene != nil { scene = nil; ready = false } }
         guard scene == nil, !making else { return }
         making = true
+        let k = self.scale
         queue.async { [weak self] in
-            let size = CGSize(width: Scene.pointSize.width * 2, height: Scene.pointSize.height * 2)
+            let size = CGSize(width: Scene.pointSize.width * k, height: Scene.pointSize.height * k)
             let r = try? Renderer()
-            let s = r.flatMap { r in Wallpaper.desktop(640, 416).flatMap { try? Scene(renderer: r, size: size, desktop: $0) } }
+            let (dw, dh) = Scene.screenPixels(size)
+            let s = r.flatMap { r in Wallpaper.desktop(dw, dh).flatMap { try? Scene(renderer: r, size: size, desktop: $0) } }
             DispatchQueue.main.async {
                 guard let self else { return }
                 Addon.log(s != nil ? "[preview] scene ready" : "[preview] the scene couldn't be made (renderer \(r != nil ? "made" : "missing"))")
                 self.making = false
+                if k != self.scale { return self.make() }                // (the window changed displays meanwhile)
                 (self.renderer, self.scene) = (r, s)
                 self.ready = s != nil
                 self.dirty = true
@@ -184,7 +191,7 @@ final class PreviewView: NSView {
         metal.framebufferOnly = true
         metal.maximumDrawableCount = 2
         metal.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
-        metal.contentsScale = 2
+        metal.contentsScale = driver.scale
         metal.opacity = 0
         layer = metal
         wantsLayer = true
@@ -198,6 +205,7 @@ final class PreviewView: NSView {
     func sceneReady() {
         guard let s = driver.scene else { return }
         metal.device = MTLCreateSystemDefaultDevice()
+        metal.contentsScale = driver.scale
         metal.drawableSize = s.size
         let fade = CABasicAnimation(keyPath: "opacity")
         (fade.fromValue, fade.toValue, fade.duration) = (0, 1, 0.3)
@@ -205,6 +213,14 @@ final class PreviewView: NSView {
         metal.opacity = 1
         driver.tick(metal, now: CACurrentMediaTime())          // (one frame now, seen or not: never an empty stage)
         startLink()
+    }
+
+    /// On a display of another scale the scene is made again at that scale (drawn at 2x and shown at 1x, its edges blurred).
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        guard let k = window?.backingScaleFactor, k != driver.scale else { return }
+        link?.invalidate(); link = nil
+        driver.make(scale: k)
     }
 
     override func viewDidMoveToWindow() {

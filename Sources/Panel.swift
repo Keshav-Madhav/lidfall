@@ -410,7 +410,7 @@ private struct SoftButton2: ButtonStyle {
     }
 }
 
-/// The preview: a MacBook whose lid closes as its screen plays the effect. Its one angle readout says whose angle it is:
+/// The preview: a MacBook, front on, whose lid closes as its screen plays the effect. Its one angle readout says whose angle it is:
 /// the demo's, or your lid's while it follows it.
 private struct Stage: View {
     @ObservedObject var m: PanelModel
@@ -443,6 +443,8 @@ private struct Stage: View {
                     }
                 }
                 Spacer()
+                // one line at the foot, in the room kept below the MacBook: what it previews, Dusk standing in, or how to
+                // move it
                 HStack {
                     Spacer()
                     if let foot {
@@ -456,7 +458,7 @@ private struct Stage: View {
                     Spacer()
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 11)
             .allowsHitTesting(false)
         }
         .frame(width: Scene.pointSize.width, height: Scene.pointSize.height)

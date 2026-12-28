@@ -1,16 +1,52 @@
 import AppKit
 
 extension Check {
-    /// `scene <folder>`: the settings window's MacBook (Scene), drawn off screen: the lid at several angles for each
-    /// effect, a strip of a fold's frames, and the camera's framing, for looking at (and for the critics).
+    /// `scene <folder>`: the settings window's MacBook (Scene), drawn off screen at 2x and 1x: that it never leaves its
+    /// stage or reaches into the readout above it at any lid angle (or with the dashed lid at any start angle), a frame's
+    /// GPU cost, and pictures to look at (each effect at four angles, a fold's frames, both scales).
     static func scene(_ dir: String) throws {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let r = try Renderer()
-        let pt = Scene.pointSize, size = CGSize(width: pt.width * 2, height: pt.height * 2)
-        guard let desk = Wallpaper.desktop(640, 416) else { throw Failure("no desktop") }
+        func make(_ k: CGFloat) throws -> Scene {
+            let size = CGSize(width: Scene.pointSize.width * k, height: Scene.pointSize.height * k), (dw, dh) = Scene.screenPixels(size)
+            guard let desk = Wallpaper.desktop(dw, dh) else { throw Failure("no desktop") }
+            return try Scene(renderer: r, size: size, desktop: desk)
+        }
         let t0 = CACurrentMediaTime()
-        let s = try Scene(renderer: r, size: size, desktop: desk)
-        note(String(format: "scene made in %.0f ms at %d × %d px", (CACurrentMediaTime() - t0) * 1000, Int(size.width), Int(size.height)))
+        let s = try make(2), s1 = try make(1)
+        let size = s.size
+        note(String(format: "scenes made in %.0f ms (%d × %d px and half that)", (CACurrentMediaTime() - t0) * 1000, Int(size.width), Int(size.height)))
+
+        // nothing clipped: clear all round its edge (2 px), in the readout's band (the top 44 points) and the hint's (the bottom
+        // 38), at every angle
+        func alphaRows(_ img: CGImage) -> (border: Int, band: Int) {
+            guard let data = img.dataProvider?.data, let p = CFDataGetBytePtr(data) else { return (255, 255) }
+            let w = img.width, h = img.height, row = img.bytesPerRow, k = Int(Double(w) / Scene.pointSize.width)
+            var border = 0, band = 0
+            for y in 0..<h { for x in 0..<w {
+                let a = Int(p[y * row + x * 4 + 3])
+                if a == 0 { continue }
+                if x < 2 || x >= w - 2 || y < 2 || y >= h - 2 { border = max(border, a) }
+                if y < 44 * k || (y >= h - 38 * k && a >= 48) { band = max(band, a) }   // (below: the MacBook itself, not its faint shadow)
+            } }
+            return (border, band)
+        }
+        for (scene, label) in [(s, "2x"), (s1, "1x")] {
+            var worst = (border: 0, band: 0, at: 0.0)
+            for a in stride(from: 0.0, through: 140, by: 4) {
+                guard let img = scene.image(angle: a, effect: .card, start: 90, guide: false) else { continue }
+                let m = alphaRows(img)
+                if m.border > worst.border || m.band > worst.band { worst = (max(worst.border, m.border), max(worst.band, m.band), a) }
+            }
+            for start in [60.0, 90, 120, 140] {
+                guard let img = scene.image(angle: 20, effect: .card, start: start, guide: true) else { continue }
+                let m = alphaRows(img)
+                if m.border > worst.border || m.band > worst.band { worst = (max(worst.border, m.border), max(worst.band, m.band), start) }
+            }
+            say(worst.border == 0 && worst.band == 0, "\(label): the MacBook stays inside its stage, below the readout and above the hint, at every lid angle (0° to 140°) and start angle"
+                + (worst.border + worst.band > 0 ? ": reaches the edge (\(worst.border)) or the readout (\(worst.band)) at \(Int(worst.at))°" : ""))
+        }
+
         // a frame's cost
         var times: [Double] = []
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: Int(size.width), height: Int(size.height), mipmapped: false)
@@ -30,6 +66,9 @@ extension Check {
                 try Desktop.write(img, to: (dir as NSString).appendingPathComponent("\(e.function)-\(Int(a)).png"))
             }
         }
+        for a in [112.0, 70, 30] {
+            if let img = s1.image(angle: a, effect: .card, start: 90) { try Desktop.write(img, to: (dir as NSString).appendingPathComponent("card-\(Int(a))-1x.png")) }
+        }
         // one effect's fold as a strip of frames
         let strip = Effect(rawValue: UserDefaults.standard.string(forKey: "stripEffect") ?? "") ?? .ghost
         let frames = stride(from: 112.0, through: 8, by: -13).compactMap { s.image(angle: $0, effect: strip, start: 90) }
@@ -37,6 +76,7 @@ extension Check {
         if let c = CGContext(data: nil, width: fw * 3, height: fh * ((frames.count + 2) / 3), bitsPerComponent: 8, bytesPerRow: 0, space: MacBook.space,
                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
             c.setFillColor(CGColor(red: 0.95, green: 0.95, blue: 0.94, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: c.width, height: c.height))
+            c.interpolationQuality = .high
             for (i, f) in frames.enumerated() { c.draw(f, in: CGRect(x: (i % 3) * fw, y: c.height - (i / 3 + 1) * fh, width: fw, height: fh)) }
             if let img = c.makeImage() { try Desktop.write(img, to: (dir as NSString).appendingPathComponent("strip-\(strip.function).png")) }
         }

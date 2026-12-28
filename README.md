@@ -90,8 +90,9 @@ same without Tidewall.
   100 ms while the lid moves (its fastest: it refreshes its reading 10 times a second), and slower at rest, as slow as
   the lid's angle allows (about every 275 ms when you work at 115° with the effect starting at 90°). Between readings
   the picture glides, so motion stays smooth.
-- **The window** is a separate process that exists only while it's open. Its MacBook is drawn by the GPU, a few
-  hundredths of a millisecond a frame, and only while the window can be seen.
+- **The window** is a separate process that exists only while it's open. Its MacBook is drawn by the GPU at your
+  display's own scale, every edge worked out per pixel (about a tenth of a millisecond a frame), and only while the
+  window can be seen.
 - **Updates** are checked by a short-lived process of their own, so the agent never loads the network stack.
 - **During a fold** one still at the display's own size makes the first frame match your desktop exactly. Live adds a
   ScreenCaptureKit stream at half size, at most 30 frames a second, only while folding and for a moment after. Frames

@@ -46,8 +46,11 @@ extension Check {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let thumbs = Thumbnails.make(width: 248, height: 162, progress: 0.42)
         let r = try Renderer()
-        guard let desk = Wallpaper.desktop(640, 416) else { throw Failure("no desktop") }
-        let scene = try Scene(renderer: r, size: CGSize(width: Scene.pointSize.width * 2, height: Scene.pointSize.height * 2), desktop: desk)
+        // (-shotScale 1: the window as a 1x display shows it, its MacBook drawn at 1x)
+        let px: CGFloat = UserDefaults.standard.integer(forKey: "shotScale") == 1 ? 1 : 2
+        let shotSize = CGSize(width: Scene.pointSize.width * px, height: Scene.pointSize.height * px), (dw, dh) = Scene.screenPixels(shotSize)
+        guard let desk = Wallpaper.desktop(dw, dh) else { throw Failure("no desktop") }
+        let scene = try Scene(renderer: r, size: shotSize, desktop: desk)
         let only = UserDefaults.standard.string(forKey: "shotsOnly")?.split(separator: ",").map(String.init)
         var html = "<!doctype html><meta charset=utf-8><title>Lidfall settings window</title><style>body{font:13px -apple-system;margin:24px;background:#d6d9e3}"
             + "h1{font-size:18px}section{margin:0 0 30px}p{margin:4px 0 8px;color:#333}.pair{display:flex;gap:18px;flex-wrap:wrap}"
@@ -79,7 +82,7 @@ extension Check {
                 w.contentView = back
                 back.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.35))
-                let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+                let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * px), pixelsHigh: Int(size.height * px), bitsPerSample: 8,
                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
                 rep.size = size
                 NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance { back.cacheDisplay(in: back.bounds, to: rep) }
@@ -117,36 +120,24 @@ extension Check {
     }
 
     /// The picture Tidewall's catalogue shows before Lidfall is installed (Resources/Preview.jpg): the settings window's
-    /// MacBook, its lid part way down and Card playing on its screen over the made-up desktop, at blue hour. (Until
-    /// 2026-12-28 it was a desktop mid-fold alone, with no MacBook in it: nothing said "lid".) `-previewScale 2`: twice
-    /// the size; `-previewEffect`, `-previewAngle`: another moment (`-previewStart`: the start angle, for the hero).
+    /// MacBook, front on, its lid part way down and Card playing on its screen over the made-up desktop, at blue hour.
+    /// `-previewScale 2`: twice the size; `-previewEffect`, `-previewAngle`: another moment.
     static func preview(_ args: [String]) throws {
         guard let out = args.first else { throw Failure("preview <out.jpg>") }
         _ = NSApplication.shared
         let scale = CGFloat(max(1, min(2, UserDefaults.standard.integer(forKey: "previewScale"))))
         let effect = Effect(rawValue: UserDefaults.standard.string(forKey: "previewEffect") ?? "") ?? .card
-        let angle = UserDefaults.standard.object(forKey: "previewAngle") == nil ? 60 : UserDefaults.standard.double(forKey: "previewAngle")
-        let size = CGSize(width: 1200, height: 750)
+        let angle = UserDefaults.standard.object(forKey: "previewAngle") == nil ? 66 : UserDefaults.standard.double(forKey: "previewAngle")
+        let size = CGSize(width: 1200 * scale, height: 750 * scale)
         let r = try Renderer()
-        guard let desk = Wallpaper.desktop(640, 416) else { throw Failure("no desktop") }
-        // (-previewHero out.png: the site's hero instead, the MacBook alone on a clear ground, 1400 px wide)
-        if let hero = UserDefaults.standard.string(forKey: "previewHero") {
-            let size = CGSize(width: 1400, height: (1400 * Scene.pointSize.height / Scene.pointSize.width).rounded())
-            let start = UserDefaults.standard.object(forKey: "previewStart") == nil ? 90 : UserDefaults.standard.double(forKey: "previewStart")
-            guard let mac = try Scene(renderer: r, size: size, desktop: desk).image(angle: angle, effect: effect, start: start, guide: false),
-                  let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: hero) as CFURL, "public.png" as CFString, 1, nil) else { throw Failure("nothing drawn") }
-            CGImageDestinationAddImage(dest, mac, nil)
-            guard CGImageDestinationFinalize(dest) else { throw Failure("couldn't write \(hero)") }
-            return print("drew \(hero): \(Int(size.width))×\(Int(size.height)), \(effect.rawValue) at \(Int(angle))°")
-        }
-        // the scene keeps its window's framing (520 × 372), as large as the picture's height allows
-        let z: CGFloat = 1.5                                         // (closer than the window's framing: below)
-        let sh = size.height * scale * z, sw = (sh * Scene.pointSize.width / Scene.pointSize.height).rounded()
-        let scene = try Scene(renderer: r, size: CGSize(width: sw, height: sh), desktop: desk)
+        // the whole MacBook, as large as the picture allows with room round it (in points of the window's 520-point stage)
+        let margins = Scene.Margins(top: 14, bottom: 22, side: 30)
+        let (dw, dh) = Scene.screenPixels(size, margins)
+        guard let desk = Desktop.make(width: dw, height: dh) else { throw Failure("no desktop") }
+        let scene = try Scene(renderer: r, size: size, desktop: desk, margins: margins)
         guard let mac = scene.image(angle: angle, effect: effect, start: 90, guide: false) else { throw Failure("nothing drawn") }
-        guard let c = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+        guard let c = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw Failure("no context") }
-        c.scaleBy(x: scale, y: scale)
         // blue hour: the site's sky, deep at the top, a glow low behind the MacBook
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         func col(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(colorSpace: space, components: [r, g, b, a])! }
@@ -155,11 +146,7 @@ extension Check {
         let glow = CGGradient(colorsSpace: space, colors: [col(0.55, 0.64, 1, 0.35), col(0.55, 0.64, 1, 0)] as CFArray, locations: [0, 1])!
         c.drawRadialGradient(glow, startCenter: CGPoint(x: size.width / 2, y: size.height * 0.22), startRadius: 0,
                              endCenter: CGPoint(x: size.width / 2, y: size.height * 0.22), endRadius: size.width * 0.55, options: [])
-        c.interpolationQuality = .high
-        // closer than the window's framing, so the effect on its screen reads at a catalogue's size (the lid and screen fill
-        // the picture; the front of the keyboard runs off its foot)
-        let w = sw / scale, h = size.height * z
-        c.draw(mac, in: CGRect(x: (size.width - w) / 2 + 20, y: -h * 0.22, width: w, height: h))
+        c.draw(mac, in: CGRect(origin: .zero, size: size))
         guard let image = c.makeImage() else { throw Failure("nothing drawn") }
         var quality = 0.86, bytes = 0
         repeat {
@@ -167,7 +154,7 @@ extension Check {
             bytes = (try? FileManager.default.attributesOfItem(atPath: out)[.size] as? Int) ?? 0
             quality -= 0.06
         } while bytes >= 290_000 * Int(scale * scale) && quality > 0.4
-        print("drew \(out): \(Int(size.width * scale))×\(Int(size.height * scale)), \(bytes / 1000) KB, \(effect.rawValue) at \(Int(angle))°")
+        print("drew \(out): \(Int(size.width))×\(Int(size.height)), \(bytes / 1000) KB, \(effect.rawValue) at \(Int(angle))°")
     }
 }
 
