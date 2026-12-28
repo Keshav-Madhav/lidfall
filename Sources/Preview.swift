@@ -44,6 +44,9 @@ final class LidMotion {
     enum Mode: Equatable { case loop, drag, hold, back, follow }
     private(set) var mode = Mode.loop
     static let top = 112.0, bottom = 14.0
+    /// Reduce Motion: no loop, the lid held part way down so the effect shows (a drag or your own lid still moves it).
+    var reduced = false
+    static let stillAngle = 58.0
     /// The loop: open a moment, down over 2.2 s, a moment there, back up over 2.2 s.
     static let cycle = 6.0
     private var loopFrom = 0.0
@@ -64,9 +67,10 @@ final class LidMotion {
 
     func angle(at t: Double) -> Double {
         switch mode {
-        case .loop: return LidMotion.loopAngle(t - loopFrom)
+        case .loop: return reduced ? LidMotion.stillAngle : LidMotion.loopAngle(t - loopFrom)
         case .drag, .hold: return dragAngle
         case .back:
+            if reduced { return LidMotion.stillAngle }
             let x = min(1, (t - backFrom.time) / 0.8), e = x * x * (3 - 2 * x)
             return backFrom.angle + (LidMotion.top - backFrom.angle) * e
         case .follow: return min(125, max(2, track.angle(at: t)))

@@ -151,7 +151,9 @@ final class Scene {
         let past = Float(max(0.45, min(1, 1 - (start - angle - 10) / 40)))
         // (it fades as the lid meets it, so the two never sit on each other; drawn over a lid above the start angle, it's
         // an outline alone, quieter: its tinted fill there read as a misplaced layer to critics)
-        let meet = Float(max(0, min(1, (abs(angle - start) - 6) / 8)))
+        // (and it shows only once the lid is well clear of it, with its label: near the lid, the label ran into it, and
+        // without it the dashed lid was a stray box, to critics)
+        let meet = Float(max(0, min(1, (start - angle - 3) / 4)))
         func guide(over: Bool) {
             func rect2(_ o: V, _ a: V, _ b: V, _ la: Double, _ lb: Double) -> [V] { [o, M.add(o, M.mul(a, la)), M.add(M.add(o, M.mul(a, la)), M.mul(b, lb)), M.add(o, M.mul(b, lb))] }
             let fill = over ? 0 : past * meet * Float(max(0, min(1, (angle - 30) / 40)))   // (its fill fades as the lid comes down: no empty screen)

@@ -77,7 +77,7 @@ enum Update {
     /// What the last check found, in words for the panel: ("current" | "ready" | "failed" | "blocked" | "off", text).
     static var outcome: [String: String] {
         if let why = off { return ["state": "off", "text": why] }
-        if let s = staged { return ["state": "ready", "text": "Lidfall \(s.version) is ready. It installs itself while you’re away."] }
+        if let s = staged { return ["state": "ready", "text": "Version \(s.version) is ready. Restart Lidfall to install it now, or it installs itself while you’re away."] }
         guard let d = try? Data(contentsOf: outcomeFile), let o = try? JSONSerialization.jsonObject(with: d) as? [String: String] else { return [:] }
         return o
     }
@@ -101,14 +101,14 @@ enum Update {
         guard !newer(release.minOS, than: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)") else { return ("failed", "Lidfall \(v) needs macOS \(release.minOS).") }
         guard mayDownload(release.url) else { return ("failed", "the update isn’t on GitHub") }
         if let why = cantInstall { return ("blocked", "Lidfall \(v) is out. \(why)") }
-        if let s = staged, s.version == v { return ("ready", "Lidfall \(v) is ready. It installs itself while you’re away.") }
+        if let s = staged, s.version == v { return ("ready", "Version \(v) is ready. Restart Lidfall to install it now, or it installs itself while you’re away.") }
         guard let file = download(release.url) else { return ("failed", "the download failed") }
         switch stage(file, release) {
         case .failure(let why): return ("failed", why.description)
         case .success(let (app, hash)):
             try? FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
             if let d = try? JSONEncoder().encode(Staged(version: v, path: app.path, hash: hash)) { try? d.write(to: stagedFile) }
-            return ("ready", "Lidfall \(v) is ready. It installs itself while you’re away.")
+            return ("ready", "Version \(v) is ready. Restart Lidfall to install it now, or it installs itself while you’re away.")
         }
     }
 

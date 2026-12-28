@@ -11,13 +11,13 @@ enum Effect: String, CaseIterable, Identifiable {
     /// One line, for the panel.
     var about: String {
         switch self {
-        case .ghost: return "Your desktop turns into a glowing outline of itself as the lid comes down."
-        case .hinge: return "Your desktop swells from the hinge and goes soft."
+        case .ghost: return "Your desktop shrinks away, pale and see-through."
+        case .hinge: return "Your desktop zooms in and blurs while the top corners darken."
         case .card: return "Your desktop tips back from the hinge like a card."
-        case .roll: return "Your desktop rolls up from the top and down to the hinge."
-        case .fold: return "The top half folds down over the bottom like a page."
-        case .drain: return "Your desktop drains away into water at the hinge."
-        case .dusk: return "Night comes down from the top, with a light along the hinge."
+        case .roll: return "Your desktop rolls up from the top like a poster."
+        case .fold: return "Your desktop creases into panels, like a map."
+        case .drain: return "Your desktop sinks under a falling waterline."
+        case .dusk: return "Night falls from the top, with a soft light along the bottom."
         }
     }
 }
@@ -129,7 +129,7 @@ extension Settings {
         Field(key: "startAngle", label: "Starts below", kind: .slider(40...140), help: "The lid angle where the effect begins."),
         Field(key: "clearWhenStill", label: "Clear when the lid stops", kind: .toggle,
               help: "Hold the lid still at any angle and your desktop comes back."),
-        Field(key: "stillDelay", label: "Clear after", kind: .slider(1...5), help: "How long the lid stays still before your desktop comes back."),
+        Field(key: "stillDelay", label: "Clear after", kind: .slider(1...5), help: "How long the lid has to stay still first."),
         // while the lid closes
         Field(key: "capture", label: "Desktop", kind: .choice(CaptureMode.allCases.map(\.rawValue)),
               help: "Live: windows and videos keep moving as the lid closes. Still frame: one picture, taken as the lid starts to close, which uses less power.",
@@ -137,7 +137,7 @@ extension Settings {
         Field(key: "smoothness", label: "Smoothness", kind: .choice(["Display", "60"]),
               help: "Automatic: as smooth as your display when plugged in, 60 Hz on battery.", words: ["Automatic", "60 Hz"]),
         Field(key: "autoUpdate", label: "Check for updates automatically", kind: .toggle,
-              help: "Looks for a new version on GitHub at launch and every 6 hours, and installs it while you’re away. Off: only when you ask."),
+              help: "Checks every 6 hours and installs updates while you’re away."),
     ]
     static func field(_ key: String) -> Field? { fields.first { $0.key == key } }
     static func range(_ key: String) -> ClosedRange<Double> {

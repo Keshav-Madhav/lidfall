@@ -156,6 +156,9 @@ final class PanelHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 /// The effect tiles: each effect drawn by the real renderer over the made-up desktop, part way through a fold.
 enum Thumbnails {
+    /// Each effect at the moment that shows its idea best and least like the others (critics found Card, Hinge and Drain
+    /// alike as tiles, Roll and Fold too, and Dusk a black square at 0.62): the window's tiles and the site's pictures.
+    static let moments: [Effect: Double] = [.ghost: 0.5, .hinge: 0.32, .card: 0.5, .roll: 0.42, .fold: 0.38, .drain: 0.4, .dusk: 0.42]
     static func make(width: Int = 240, height: Int = 156, progress: Double = 0.45) -> [Effect: NSImage] {
         guard let r = try? Renderer(), let pb = Desktop.make(width: width, height: height), let (src, keep) = r.texture(pb),
               let chain = r.makeChain(width: width, height: height) else { return [:] }
@@ -171,9 +174,7 @@ enum Thumbnails {
         b0.waitUntilCompleted()
         let desk = Check.pixels(pb)
         var out: [Effect: NSImage] = [:]
-        // each at the moment that shows its idea best and least like the others (critics found Card, Hinge and Drain alike
-        // as tiles, Roll and Fold too, and Dusk a black square at 0.62)
-        let at: [Effect: Double] = [.ghost: 0.45, .hinge: 0.32, .card: 0.5, .roll: 0.42, .fold: 0.3, .drain: 0.4, .dusk: 0.42]
+        let at = moments
         for e in Effect.allCases {
             var v = Visual.settled(at[e] ?? progress)
             v.defocus *= 0.5                                         // (a tile is small: less blur reads as the same)

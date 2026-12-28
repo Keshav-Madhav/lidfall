@@ -31,11 +31,11 @@ extension Check {
         Shot(name: "off", note: "Switched off", angle: 78) { $0.enabled = false },
         Shot(name: "nosensor", note: "A Mac without a lid sensor", angle: 60) { $0.sensor = false; $0.angle = nil },
         Shot(name: "tidewall", note: "Opened from Tidewall's menu the first time: the one-time note", angle: 84) { $0.tidewall = "tidewall"; $0.governed = true; $0.governedNoteSeen = false },
-        Shot(name: "reducemotion", note: "Card chosen with Reduce Motion on: Dusk plays instead", angle: 40) { $0.reduceMotion = true },
+        Shot(name: "reducemotion", note: "Card chosen with Reduce Motion on: Dusk plays instead", angle: 58) { $0.reduceMotion = true },
         Shot(name: "settings", note: "Settings page, alone (no Tidewall): menu bar icon and login rows (the page scrolls: pictured whole)", height: 1100) { $0.page = .settings; $0.login = true },
         Shot(name: "settings-still", note: "Settings with Still frame, Clear when the lid stops off, 60 Hz (pictured whole)", height: 1100) { $0.page = .settings; $0.login = false; $0.capture = .still; $0.clearWhenStill = false; $0.smoothness = "60" },
         Shot(name: "settings-tidewall", note: "Settings when Tidewall starts Lidfall (its controls in Tidewall's menu; pictured whole)", height: 1100) { $0.page = .settings; $0.tidewall = "tidewall"; $0.governed = true },
-        Shot(name: "about", note: "About, with an update waiting") { $0.page = .about; $0.update = ["state": "ready", "text": "Lidfall 1.1.0 is ready."] },
+        Shot(name: "about", note: "About, with an update waiting") { $0.page = .about; $0.update = ["state": "ready", "text": "Version 1.1.0 is ready. Restart Lidfall to install it now, or it installs itself while you’re away."] },
     ]
 
     /// The window, drawn off screen in each state (a window far outside every display, never ordered in), light and
@@ -195,7 +195,7 @@ extension Check {
         }
         try save(desk, "desktop")
         for e in Effect.allCases {
-            var v = Visual.settled(e == .dusk ? 0.62 : 0.42, reference: 105)
+            var v = Visual.settled(Thumbnails.moments[e] ?? 0.42, reference: 105)
             v.defocus *= 0.5
             draw(r, e, Uniforms.make(v, look: Look(), size: size, src: size, levels: chain.mipmapLevelCount), src, chain, target)
             var px = target.bytes
