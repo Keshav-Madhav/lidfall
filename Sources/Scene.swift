@@ -25,7 +25,7 @@ final class Scene {
     static let pointSize = CGSize(width: 520, height: 392)
     /// Room kept clear round the MacBook, in points of a picture `pointSize` big: the readout and its label above it, a
     /// hint below it.
-    struct Margins { var top = 48.0, bottom = 40.0, side = 12.0 }
+    struct Margins { var top = 48.0, bottom = 46.0, side = 12.0 }
 
     /// The camera for a picture this size (pixels), the MacBook as large as the margins allow.
     static func camera(_ size: CGSize, _ m: Margins = Margins()) -> MacBook.Camera {

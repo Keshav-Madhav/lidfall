@@ -18,7 +18,7 @@ extension Check {
         note(String(format: "scenes made in %.0f ms (%d × %d px and half that)", (CACurrentMediaTime() - t0) * 1000, Int(size.width), Int(size.height)))
 
         // nothing clipped: clear all round its edge (2 px), in the readout's band (the top 44 points) and the hint's (the bottom
-        // 38), at every angle
+        // 44), at every angle
         func alphaRows(_ img: CGImage) -> (border: Int, band: Int) {
             guard let data = img.dataProvider?.data, let p = CFDataGetBytePtr(data) else { return (255, 255) }
             let w = img.width, h = img.height, row = img.bytesPerRow, k = Int(Double(w) / Scene.pointSize.width)
@@ -27,7 +27,7 @@ extension Check {
                 let a = Int(p[y * row + x * 4 + 3])
                 if a == 0 { continue }
                 if x < 2 || x >= w - 2 || y < 2 || y >= h - 2 { border = max(border, a) }
-                if y < 44 * k || (y >= h - 38 * k && a >= 48) { band = max(band, a) }   // (below: the MacBook itself, not its faint shadow)
+                if y < 44 * k || (y >= h - 44 * k && a >= 48) { band = max(band, a) }   // (below: the MacBook itself, not its faint shadow)
             } }
             return (border, band)
         }

@@ -428,7 +428,8 @@ private struct Stage: View {
             if Double(m.pretend ? Int(m.stillAngle) : driver.shownAngle) < m.startAngle - 5 {   // (with the dashed lid, which shows from the same angle)
             Text("Effect starts at \(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 .fixedSize().frame(width: 140, alignment: .leading)
-                .position(x: at.x + 74, y: at.y - 22)            // (just above the dashed lid's top corner, inside the card: the lid is always below it)
+                .position(x: (at.x + 74).rounded(), y: (at.y - 22).rounded())   // (just above the dashed lid's top corner, inside the card: the lid is always
+                                                                                 // below it; on whole points, so it's sharp at 1x)
                 .transition(.opacity)
             }
             VStack(alignment: .leading) {

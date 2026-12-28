@@ -179,7 +179,9 @@ fragment float4 quadFragment(QuadOut in [[stage_in]], constant QuadIn& q [[buffe
             float gx = k == 0 ? 0.022 : 0.93;
             float g = boxTL(p, float2(gx, kb0.y), float2(0.048, kbs.y), float4(0.004));
             float2 cell = fract(float2((p.x - gx) / 0.0105, (p.y - kb0.y) / 0.0105)) - 0.5;
-            c = mix(c, c * 0.7, cover(g, px) * smoothstep(0.32, 0.22, length(cell)) * 0.6);
+            float dots = smoothstep(0.32, 0.22, length(cell));
+            dots = mix(0.3, dots, smoothstep(3.0, 6.0, 0.0105 / max(fw.x, 1e-6)));   // (dots under a few pixels apart: an even tone, never a moiré)
+            c = mix(c, c * 0.7, cover(g, px) * dots * 0.6);
         }
         float tp = boxTL(p, float2(0.26, 0.40), float2(0.48, 0.28), float4(0.016));
         c = mix(c, float3(0.31, 0.305, 0.32), cover(tp, px));
