@@ -86,48 +86,60 @@ static float3 desk(texture2d<float> src, texture2d<float> chain, float2 uv, floa
 // half a level of noise against banding in wide soft gradients; it fades with the picture, so 1 is still black
 static float grain(float2 q) { return fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453) - 0.5; }
 #define OUT(c) return float4(saturate((c) * closing(u.progress) + grain(in.pos.xy) * (1.0 / 255) * closing(u.progress) * step(0.0005, u.progress)), 1);
+// the same with an effect's own fade to black, k (exactly 0 at progress 1)
+#define OUTK2(c, k) return float4(saturate((c) * (k) + grain(in.pos.xy) * (1.0 / 255) * (k) * step(0.0005, u.progress)), 1);
 
-// Ghost: as the lid comes down, the desktop turns into a glowing outline of itself, from the top: windows, the moon,
-// the hills and the text drawn in pale light on the dark, a ghost of the screen, which then fades. The lines are the
-// picture's own edges at two sizes, over a soft band that comes down with the lid's top edge. (Ghost held the desktop
-// still in the air until 2026-12-25, which blind critics took for Card; then it sank into a band of light at the
-// hinge, which they found plain. Eight rounds of three blind critics: build/review/ghost-r1 to r8. This is round 5's,
-// the best liked of the refinements tried after it.)
 static float lum(float3 c) { return dot(c, float3(0.3, 0.59, 0.11)); }
 
+// the desktop softened by a level of the chain, read once and filtered between levels: a smooth blur that never doubles
+// (half sharp and half blurred, two reads of one line of text looked bold and smeared, to critics)
+static float3 haze(texture2d<float> src, texture2d<float> chain, float2 m, float L, float t, constant Uniforms& u) {
+    float3 c = chain.sample(lin, m, level(clamp(L, 0.0, u.levels - 1))).rgb;
+    if (t < 0.12) c = mix(src.sample(lin, m, level(0)).rgb, c, smoothstep(0.0, 0.12, t));   // (only the first degrees: a pixel's difference)
+    return c;
+}
+// Ghost: the desktop sinks into the middle of the hinge at its own proportions and becomes its own ghost as it goes:
+// pale and cool, its colours drained, its bright shapes glowing softly and the dark between them lifting, so it looks
+// see-through; its edges and corners going soft from the first degrees; fading before the end. One layer: nothing is
+// drawn twice. (Until 2026-12-28 a glowing outline of the desktop, drawn from the top, whose text read as garbled
+// glyphs: 4 to 5 of 10. Three fresh directions, then six rounds of three blind critics: build/review/gf. Copies of the
+// desktop left behind, trailing or round it read as doubled windows and screen tearing in every form tried.)
 fragment float4 ghost(ARGS) {
     EXACT
     float2 uv = in.pos.xy / u.size;
-    float p = u.progress;
-    // a front that comes down with the lid: a thin line of light, the desktop below it, its outline above it
-    float front = mix(-0.04, 1.2, saturate(p / 0.8));
-    float g = smoothstep(0.0, 1.0, saturate((front - uv.y) / 0.045));
-    float k = u.size.y / float(chain.get_height());
-    float3 c = g < 0.5 ? desk(src, chain, uv, u.blur * 0.4, u) : float3(0);
-    float3 col = c;
-    if (g > 0.001) {
-        // the outlines of shapes (windows, the moon, the hills, the Dock), thin: a fine edge (about 3 pixels), kept only
-        // where the picture softened to about 28 pixels has an edge too. At that size text is an even grey with no edges,
-        // so text and the menu bar's words get no outline at all (outlined, they read as garbled glyphs, then as sausages,
-        // to blind critics in four rounds), while every window's border, the moon and the hills keep theirs. Colour
-        // counts as much as brightness, so a dark window on the dark sky still has its border.
-        #define S(o, L) chain.sample(lin, uv + (o), level(L)).rgb
-        #define EDGE(d, L) (length(float2(length(S(float2(d.x, 0), L) - S(float2(-d.x, 0), L)), length(S(float2(0, d.y), L) - S(float2(0, -d.y), L)))) * 0.5)
-        float Lf = clamp(log2(3.0 / k), 0.0, u.levels - 1), Lc = clamp(log2(28.0 / k), 0.0, u.levels - 1);
-        float ec = EDGE(20.0 / u.size, Lc), gate = smoothstep(0.08, 0.18, ec);
-        // (the fine edge only where the coarse one says there's a shape: most of the screen is flat, and skipping its four
-        // reads there kept Ghost under 1 ms on a busy GPU)
-        float ef = gate > 0 ? EDGE(2.5 / u.size, Lf) : 0.0;
-        float3 here = S(float2(0), Lc);
-        #undef EDGE
-        #undef S
-        float lines = smoothstep(0.08, 0.32, ef) * gate;
-        float3 ghost = float3(0.62, 0.78, 1.0) * lines * 0.85 + float3(0.26, 0.34, 0.58) * lum(here) * 0.14;
-        col = mix(c, ghost, g);
+    float p = u.progress, sc = u.size.y / 1964.0;
+    float e = smoothstep(0.0, 1.0, p);
+    float t = smoothstep(0.02, 0.85, p);                            // how much of a ghost it has become: steadily, all the way
+    // toward a point just above the middle of the hinge, so the whole picture, the Dock too, shrinks inside a margin (on
+    // the hinge itself the Dock stayed put on the black below it, to critics)
+    float2 H = float2(0.5, 0.9);
+    float s = 1 - mix(0.24, 0.44, u.strength) * e;                  // how far it sinks (Strength)
+    float2 mb = H + (uv - H) / s;
+    float2 px = float2(u.size.x, u.size.y) * s;
+    float dx = min(mb.x, 1 - mb.x) * px.x, dy = min(mb.y, 1 - mb.y) * px.y;   // to its nearest edge, in screen pixels
+    // its top corners rounding and its edges going soft together, evenly from the first degrees (square, crisp corners
+    // read as a scaled-down thumbnail, to critics)
+    float grow = smoothstep(0.0, 0.3, p);
+    float rc = 60.0 * sc * grow;
+    float d = (dx < rc && dy < rc) ? rc - length(float2(rc - dx, rc - dy)) : min(dx, dy);   // (every corner rounds)
+    float ba = p == 0 ? 1.0 : saturate(d / (1 + (6.0 + 64.0 * t) * sc * grow));
+    float3 col = 0;
+    if (ba > 0) {
+        float3 c = haze(src, chain, mb, 2.4 * t * t + u.blur * 0.02 * t, t, u);
+        float l = lum(c);
+        float3 avg = chain.sample(lin, mb, level(u.levels - 1)).rgb;
+        float3 tone = mix(float3(l), c, 0.32) * float3(0.86, 0.95, 1.1);
+        // see-through: the dark between the shapes lifts toward the whole screen's own cool tone, the bright shapes glow
+        tone = mix(tone, float3(lum(avg)) * float3(0.8, 0.92, 1.2) * 1.6, 0.28);
+        float3 halo = chain.sample(lin, mb, level(clamp(3.4, 0.0, u.levels - 1))).rgb;
+        tone += float3(0.3, 0.42, 0.9) * smoothstep(0.3, 0.9, lum(halo)) * 0.16;
+        c = mix(c, tone, t);
+        // its sides fade to dark, not to light (the wallpaper's bright horizon at the edges stood as slivers of light)
+        c *= mix(1.0, smoothstep(0.0, 0.22, min(mb.x, 1 - mb.x)), min(1.0, t * 1.5) * 0.9);
+        c *= 1 - mix(0.75, 0.92, u.shadow) * smoothstep(0.3, 0.95, p);
+        col = c * ba;
     }
-    col += float3(0.6, 0.72, 1.0) * 0.12 * exp(-pow((front - uv.y) / 0.003, 2)) * smoothstep(0.0, 0.05, p) * (1 - smoothstep(0.7, 0.92, p));
-    col *= 1 - u.shadow * 0.25 * p;
-    OUT(col)
+    OUTK2(col, 1 - pow(smoothstep(0.72, 1.0, p), 1.4))
 }
 
 // Hinge: the desktop swells from the hinge and goes soft, and the dark comes in from the top corners.
@@ -211,50 +223,101 @@ fragment float4 roll(ARGS) {
     OUT(col)
 }
 
-// Fold: a crease across the middle, and the top half folds down over the bottom like a page. Both halves are the same
-// picture, equally soft (a sharp half against a soft one made a seam at the crease); the flap darkens as it turns
-// edge-on, and its back is a dark, softly lit sheet that covers the lower half as it comes down. (Its back showed the
-// desktop faintly through grey paper until 2026-12-28: three blind critics took it for a failed render.)
+// Fold: the desktop folds up like a map, four panels pleating toward the hinge, seen in perspective (so panels leaning
+// away narrow and the sides zig-zag) and lit from above. Its content stays sharp however far a panel is squeezed (see
+// crisp). (Until 2026-12-28 the top half folded down over the bottom like a page: blind critics found it flat or broken,
+// 4 to 5 of 10. Three fresh directions, then four rounds of three blind critics: build/review/gf.) Strength: how deep
+// the pleats are.
+constexpr sampler aniso(filter::linear, mip_filter::linear, max_anisotropy(8), address::clamp_to_edge);
+
+// the desktop at m, sharp, however much the geometry squeezes it: the picture itself where it's near its own size, the
+// chain filtered along the squeeze where it's smaller (a blur across both axes doubled its text, to critics)
+// gx, gy: how far m moves for one screen pixel across and down (worked out from the geometry: a pixel that straddles a
+// crease would get a nonsense difference from its neighbours, and drew a blurred line along every crease)
+static float3 crisp(texture2d<float> src, texture2d<float> chain, float2 m, float2 gx, float2 gy, float soft, constant Uniforms& u) {
+    float squeeze = max(length(gx * u.srcSize), length(gy * u.srcSize));   // picture pixels per screen pixel, the long way
+    float3 c = 0;
+    float t = smoothstep(1.4, 2.4, squeeze * (1 + soft));
+    if (t < 1) c = src.sample(lin, m, level(0)).rgb;
+    if (t > 0) {
+        float k = 1 + soft;                                          // (softness widens the footprint: a blur with no doubling)
+        c = mix(c, chain.sample(aniso, m, gradient2d(gx * k, gy * k)).rgb, t);
+    }
+    return c;
+}
+static float3 ray3(float2 uv, float a) { return float3((uv.x - 0.5) * a, 0.5 - uv.y, 0); }
+static float hitT3(float3 e, float3 s, float3 o, float3 n) { float d = dot(n, s - e); return abs(d) < 1e-7 ? -1 : dot(n, o - e) / d; }
+static float4 mapFold(float2 uv, float a, float p, int N, float depthK, thread float& glint, constant Uniforms& u, texture2d<float> src, texture2d<float> chain) {
+    float ph = 1.0 / N;
+    float Hs = 1 - 0.955 * p * smoothstep(-0.05, 0.3, p);           // the stack's height: a slight bend from the first degrees, then steady
+    float ct = clamp(Hs, 0.0, 1.0), st = sqrt(1 - ct * ct);
+    float3 e = float3(0, 0.12, 2.9), s = ray3(uv, a);
+    depthK *= smoothstep(0.02, 0.25, p);                            // (depth grows in: no notch at the sides on the first degrees)
+    float3 L = normalize(float3(0, 0.75, 0.9));
+    float best = 1e9; float3 col = 0; float cov = 0; glint = 0;
+    float sm = smoothstep(0.02, 0.22, p);                           // light and creases grow in with the fold
+    for (int k = 0; k < N; k++) {
+        bool back = (k % 2 == 0);                                   // from the hinge: lean back, forward, back, ...
+        float y0 = -0.5 + k * ph * ct;
+        float z0 = back ? 0.0 : -ph * st * depthK, z1 = back ? -ph * st * depthK : 0.0;
+        float3 o = float3(0, y0, z0), dir = float3(0, ph * ct, z1 - z0);
+        float3 n = normalize(float3(0, -(z1 - z0), ph * ct));
+        float t = hitT3(e, s, o, n);
+        if (t <= 0 || t >= best) continue;
+        float3 Q = e + t * (s - e);
+        float f = dot(Q - o, dir) / dot(dir, dir);
+        if (f < -2e-4 || f > 1.0002 || abs(s.x * mix(1.0, t, 0.7)) > a / 2 + 0.02) continue;   // (a wider margin let a panel run past its crease: a line)
+        f = saturate(f);
+        best = t;
+        // across, most of the perspective's narrowing, not all: the sides still zig-zag at the creases, without the bright
+        // wedges at the ends of a crease that read as a crumpled box (and the text leans less)
+        float qx = s.x * mix(1.0, t, 0.7);
+        float2 m = float2(qx / a + 0.5, 1 - (k + f) * ph);
+        float2 gx = float2(t / u.size.x, 0), gy = float2(0, t / (max(ct, 0.02) * u.size.y));
+        float3 c = crisp(src, chain, m, gx, gy, u.blur / max(u.size.y, 1.0) * 60.0 * smoothstep(0.3, 0.9, p), u);
+        float lit = dot(n, L) / dot(float3(0, 0, 1), L);            // 1 when flat
+        float3 hv = normalize(L + normalize(e - Q));
+        float spec = pow(saturate(dot(n, hv)), 60) - pow(saturate(dot(float3(0, 0, 1), hv)), 60);
+        float toValley = back ? (1 - f) : f;                         // 0 at its valley end, 1 at its ridge end
+        float valley = exp(-toValley / 0.09);
+        float ridge = exp(-(1 - toValley) / 0.035) * (k > 0 || !back ? 1.0 : 0.0);   // (the hinge is no ridge)
+        // as paper: each panel brightest at its ridge and falling off toward its valley (never one flat tone, so a crease is
+        // a bend, not a step), those facing down a deeper tone, a soft shadow in each valley and a thin light on each ridge
+        float across = pow(1 - toValley, 1.3);                       // 0 at the ridge end, 1 at the valley end
+        float face = clamp(0.45 + 0.55 * lit, 0.45, 1.0);              // (darker, the file list's rows crushed into a smear)
+        float shade = mix(1.0, face * (1 - 0.32 * across) * (1 - 0.35 * valley), sm * mix(0.4, 1.0, st));
+        // its colour goes as it folds, so nothing (the Dock) stays bright and saturated on a dimming sheet
+        c = mix(c, float3(lum(c)) * float3(0.9, 0.95, 1.08), 0.55 * smoothstep(0.3, 0.8, p));
+        // the bend shows on the dark wallpaper too, not only on the bright windows (shaded by multiplying alone, only the
+        // windows changed, and read as 3D boxes, to critics): a little light on the faces turned up, near their ridges,
+        // and a little dark in every valley, whatever is printed there
+        c = c * shade + float3(0.72, 0.78, 0.94) * 0.04 * max(spec, 0.0) * sm;
+        c += float3(0.55, 0.62, 0.82) * 0.045 * (back ? 1.0 : 0.25) * (1 - across) * st * sm;
+        c = max(c - 0.03 * valley * st * sm, 0.0);
+        glint = 0.16 * ridge * st * sm * (1 - 0.5 * saturate(lum(c)));   // (the ridge's light, kept apart: it stays to the end)
+        // the edges: the stack's top and both sides, smooth
+        float2 w = max(fwidth(float2(Q.x, f)), float2(1e-5));
+        // (its width across a pixel worked out, not taken from the neighbours: a pixel row straddling a crease got a huge
+        // difference there and drew a dark hairline along every crease, which critics saw at 6%)
+        float cv = saturate((a / 2 - abs(qx)) / (mix(1.0, t, 0.7) * a / u.size.x) + 0.5);
+        if (k == N - 1) cv *= saturate((1 - f) / w.y + 0.5);
+        col = c; cov = cv; glint *= cv * smoothstep(0.0, 0.12, a / 2 - abs(qx));   // (the glint tapers before the sides)
+    }
+    return float4(col, cov);
+}
 fragment float4 fold(ARGS) {
     EXACT
     float2 uv = in.pos.xy / u.size;
     float a = u.size.x / u.size.y, p = u.progress;
-    float phi = p * M_PI_F;
-    float3 e = float3(0, 0.02, 7.0);                                  // the viewer, far from the crease: nearly flat, so the flap folds
-                                                                      // without its edges shearing or spilling past the sides (critics)
-    float3 S = float3((uv.x - 0.5) * a, 0.5 - uv.y, 0);
-    float3 n = float3(0, -sin(phi), cos(phi));
-    float den = dot(n, S - e);
-    float r = u.blur * 0.5;
-    if (abs(den) > 1e-6) {
-        float t = -dot(n, e) / den;
-        float3 Q = e + t * (S - e);
-        float h = Q.y * cos(phi) + Q.z * sin(phi);                    // height up the flap
-        float2 m = float2(Q.x / a + 0.5, 0.5 - h);
-        if (t > 0 && Q.z >= -1e-4 && h >= 0 && h <= 0.5 && m.x >= 0 && m.x <= 1) {
-            float3 c;
-            if (dot(n, e) > 0) {                                      // its face: darker the nearer it is to edge-on
-                float face = max(cos(phi), 0.0);
-                c = desk(src, chain, m, r, u) * (1 - mix(0.6, 0.95, u.shadow) * pow(1 - face, 1.5));
-            } else {                                                  // its back: a dark sheet, lit along its length
-                float back = max(0.0, -cos(phi));
-                float3 sheet = mix(float3(0.012, 0.014, 0.02), float3(0.05, 0.056, 0.075), h / 0.5);
-                c = sheet * (0.4 + 0.6 * back) + float3(0.6, 0.66, 0.8) * 0.035 * back * exp(-pow((h - 0.48) / 0.02, 2));
-            }
-            c *= 1 - 0.3 * exp(-h / 0.06) * smoothstep(0.25, 0.6, p);    // the crease, a soft shadow along it once it's well on
-            OUT(c * edge(float2(m.x, m.y * 2)))
-        }
-    }
-    if (uv.y < 0.5) OUT(float3(0))                                    // where the flap was
-    float3 c = desk(src, chain, uv, r, u);
-    // the flap's shadow, falling from the crease and spreading as the flap comes over; the crease itself in shadow
-    float spread = mix(0.05, 0.3, smoothstep(0.2, 0.9, p));
-    float ease = smoothstep(0.02, 0.2, p);
-    c *= (1 - u.shadow * 0.75 * sin(phi * 0.5 + 0.0001) * ease * exp(-(uv.y - 0.5) / spread));
-    c *= 1 - 0.3 * exp(-(uv.y - 0.5) / 0.06) * smoothstep(0.25, 0.6, p);
-    c *= 1 - 0.8 * smoothstep(0.25, 0.85, p);                         // the half that stays dims from a quarter of the way
-    c /= 1 + lum(c) * 2.5 * smoothstep(0.35, 0.8, p);                 // its brightest parts first: nothing bright is left alone
-    OUT(c)
+    float glint;
+    float4 r = mapFold(uv, a, p, 4, mix(0.6, 1.4, u.strength), glint, u, src, chain);
+    float3 col = r.rgb * r.a;
+    // the whole sheet dimming steadily, its brightest parts first, so nothing bright is left alone at the end; the
+    // ridges' light stays to the last sliver, so it ends as a fold, not as a strip
+    col *= 1 - mix(0.6, 0.85, u.shadow) * smoothstep(0.25, 0.92, p);
+    col /= 1 + lum(col) * 1.8 * smoothstep(0.35, 0.85, p);
+    col += float3(0.72, 0.78, 0.94) * glint * (1 - 0.6 * smoothstep(0.6, 1.0, p));
+    OUTK2(col, 1 - pow(smoothstep(0.7, 1.0, p), 1.4))
 }
 
 // Drain: the desktop drains away like water, its level falling from the top of the screen to the hinge as the lid comes

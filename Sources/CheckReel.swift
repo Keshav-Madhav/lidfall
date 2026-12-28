@@ -2,7 +2,7 @@ import AppKit
 import Metal
 
 extension Check {
-    /// `reel <folder> [Label=function ...] [-extra file.metal]`: the effects side by side, for looking at and for blind
+    /// `reel <folder> [Label=function ...] [-extra file.metal] [-time] [-nofilm] [-at p]`: the effects side by side, for looking at and for blind
     /// critics: a sheet (a row per effect, the desktop and seven moments of a fold), a strip per effect, and a short
     /// film of all of them closing together (needs ffmpeg; skipped without it). Rows are labelled with what's given
     /// (letters, for a blind round), in that order; by default every effect by name. `-extra` adds a file of candidate
@@ -15,6 +15,8 @@ extension Check {
         var i = 1
         while i < args.count {
             if args[i] == "-extra", i + 1 < args.count { extra = args[i + 1]; i += 2; continue }
+            if args[i] == "-time" || args[i] == "-nofilm" { i += 1; continue }
+            if args[i] == "-at", i + 1 < args.count { i += 2; continue }
             let kv = args[i].split(separator: "=", maxSplits: 1).map(String.init)
             if kv.count == 2 { rows.append((kv[0], kv[1])) }
             i += 1
@@ -37,6 +39,26 @@ extension Check {
             return (pb, src, chain, keep)
         }
         let full = try picture(W, H), fullTarget = try Target(r, W, H)
+        // `-time`: each row's GPU cost per frame at the display's size, timed as --check effects times the effects (the
+        // GPU warmed, frames back to back, each point the fastest of 7 batches), so a candidate meets the 1 ms budget
+        if args.contains("-time") {
+            let size = CGSize(width: W, height: H)
+            warmGPU(r, full.1, full.2, fullTarget, size: size)
+            for row in rows {
+                var per: [Double] = []
+                for i in 1...9 {
+                    let u = Uniforms.make(.settled(Double(i) / 10, reference: 90), look: Look(), size: size, src: size, levels: full.2.mipmapLevelCount)
+                    per.append((0..<7).map { _ in
+                        let b = r.queue.makeCommandBuffer()!
+                        for _ in 0..<6 { r.encode(function: row.function, u, src: full.1, chain: full.2, into: fullTarget.texture, b) }
+                        b.commit(); b.waitUntilCompleted()
+                        return (b.gpuEndTime - b.gpuStartTime) * 1000 / 6
+                    }.min() ?? .infinity)
+                }
+                say((per.max() ?? 0) <= 1.0, String(format: "%@ (%@): %.3f ms GPU per frame median, worst %.3f, at %d × %d",
+                                                    row.label as NSString, row.function as NSString, median(per), per.max() ?? 0, W, H))
+            }
+        }
         let hw = W / 2, hh = H / 2
         let half = try picture(hw, hh), halfTarget = try Target(r, hw, hh)
 
@@ -74,6 +96,10 @@ extension Check {
             return c
         }
 
+        // `-at p`: each row at that moment at the display's full size, for looking closely
+        if let k = args.firstIndex(of: "-at"), k + 1 < args.count, let p = Double(args[k + 1]) {
+            for row in rows { if let f = frame(row.function, p, small: false) { try Desktop.write(f, to: (dir as NSString).appendingPathComponent("\(row.label)-\(Int(p * 100)).png")) } }
+        }
         // the sheet and the strips
         let moments = [0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.93]
         let tw = 420, th = tw * H / W, gap = 10, left = 60
@@ -103,6 +129,7 @@ extension Check {
         note("sheet and \(rows.count) strips in \(dir)")
 
         // the film: every row closing together, a tile each, about two seconds
+        if args.contains("-nofilm") { return }
         guard let ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             return note("no ffmpeg: no film")
         }
