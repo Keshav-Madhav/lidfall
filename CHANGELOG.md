@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- The live stream runs at 30 frames a second, at the display's point size: less work for WindowServer and the GPU
+  during a fold, the look the same.
+- The window: one note per state with its action, the effect's strength, blur and shadow beside the preview, the
+  preview playing Dusk when Dusk stands in, Tidewall's own switches and sliders, Settings in one column.
+- Try It works on a Mac with no lid sensor. The menu-bar icon dims when Lidfall is switched off.
+- Drain drains away like water, its level falling to the hinge. Ghost's outline is drawn only round shapes, never
+  round text. Card, Fold, Roll, Hinge and Dusk are gentler at their ends.
+- Tidewall shows Lidfall's settings in the same groups and words as its window, and a catalogue picture of a MacBook
+  closing on the effect.
 - A proper settings window in the Tidewall family's style, larger, with a bigger MacBook seen from a little lower. It
   stays open while you work elsewhere, and its MacBook is drawn live: drag its lid by any amount, and it follows your
   own lid when that moves.

@@ -1,4 +1,24 @@
-# Live session 3 (about 2 minutes, only the lid)
+# Live session 4 (about 2 minutes, only the lid)
+
+What changed since session 3: the live stream runs at 30 frames a second and is captured at the display's point size,
+so WindowServer composites less, and Card's blur chain is rebuilt half as often (off screen at 120 Hz: GPU per frame
+1.36 → 0.85 ms median, 4.8 → 3.5 ms p90, under load). WindowServer at rest was about 52% on 2026-12-28 while another
+session captured video, so it's measured against its own baseline taken just before, on the same Mac.
+
+Best on power, with the Mac quiet (no other session capturing or building: `sysctl -n vm.loadavg` under about 10).
+The development build is installed and running fresh (`./build.sh install`, its window closed).
+
+1. Baseline, lid still (20 s): `tools/measure.sh Lidfall 20 rest`. Note WindowServer's mean.
+2. Say "Ready", then `tools/measure-folds.sh 60 live-4` (60 s) and fold with Card, live: slowly down to about 30° and
+   back; fast down and back; down, a pause halfway for 3 s, then on down and back; a small nudge; two fast folds one
+   straight after the other.
+3. It prints the agent's CPU (mean and peak) beside WindowServer's and replayd's, the agent's lifetime peak footprint
+   and each fold's log line (GPU median, p90). Gates: WindowServer's mean no more than about 10 points over step 1's;
+   agent CPU peak under today's 16.5%; peak footprint under 180 MB; GPU p90 under 1 ms on a quiet Mac.
+
+---
+
+# Live session 3 (about 2 minutes, only the lid; superseded by 4)
 
 The fold's memory and CPU were cut and Ghost is new (see the CHANGELOG). Off screen, `--check folds` measures the peak
 at 150 MB with the GPU context (223 before). What only the lid can show is the real number, with real capture, on
