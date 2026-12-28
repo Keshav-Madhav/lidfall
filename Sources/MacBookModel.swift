@@ -54,14 +54,15 @@ final class MacBookModel {
     var angle: Double = 110 { didSet { pose(); lightKeys() } }
     /// The keyboard's backlight, 0 off to 1: a warm white through the legends and round the keys' edges.
     var backlight: Double = 1 { didSet { lightKeys() } }
-    private let keyTop = MacBookModel.pbr(1, 1, 1, metal: 0, rough: 0.68)
-    private let wellFloor = MacBookModel.pbr(0.012, 0.012, 0.014, metal: 0, rough: 0.85)
-    private let keySide = MacBookModel.pbr(0.02, 0.02, 0.022, metal: 0, rough: 0.7)
+    // (keys and the well a clear step blacker than the aluminium: little of the room in them)
+    private let keyTop = MacBookModel.pbr(1, 1, 1, metal: 0.6, rough: 0.7)
+    private let wellFloor = MacBookModel.pbr(0.0, 0.0, 0.0, metal: 1.0, rough: 0.8)
+    private let keySide = MacBookModel.pbr(0.015, 0.015, 0.017, metal: 0.6, rough: 0.7)
     /// A faint pool of the site's blue on the table round the MacBook (hide it on a plain background).
     let floorGlow = SCNNode()
     private func lightKeys() {
         let b = backlight * min(1, max(0, (angle - 6) / 16))       // (off as the lid comes down, as a real one goes dark)
-        keyTop.emission.intensity = CGFloat(0.78 * b)
+        keyTop.emission.intensity = CGFloat(0.66 * b)
         wellFloor.emission.intensity = CGFloat(0.2 * b)
         keySide.emission.intensity = CGFloat(0.12 * b)
     }
@@ -146,7 +147,7 @@ final class MacBookModel {
     private func build() {
         let root = scene.rootNode
         scene.lightingEnvironment.contents = MacBookModel.environment()
-        scene.lightingEnvironment.intensity = 2.2
+        scene.lightingEnvironment.intensity = 1.7
         // materials
         let aluRough = 0.3
         let alu = MacBookModel.pbr(0.106, 0.111, 0.13, metal: 0.75, rough: aluRough)
@@ -158,7 +159,7 @@ final class MacBookModel {
         MacBookModel.crisp(keyTop.diffuse); MacBookModel.crisp(keyTop.emission)
         wellFloor.emission.contents = MacBookModel.pot(MacBookModel.backlightSpill())
         MacBookModel.crisp(wellFloor.emission)
-        let pad = MacBookModel.pbr(0.08, 0.082, 0.09, metal: 0.55, rough: 0.24)       // (glass: the deck's tone, glossier)
+        let pad = MacBookModel.pbr(0.1, 0.105, 0.124, metal: 0.75, rough: 0.22)       // (glass: the deck's tone, glossier)
         let rubber = MacBookModel.pbr(0.025, 0.025, 0.027, metal: 0, rough: 0.95)
         let grille = MacBookModel.pbr(1, 1, 1, metal: 0.75, rough: aluRough)     // (the deck's own finish round the holes)
         let gt = MacBookModel.grilleTextures()
@@ -184,7 +185,7 @@ final class MacBookModel {
         base.addChildNode(node(kb.sides, keySide))
         base.addChildNode(node(kb.tops, keyTop))
         // Touch ID: a glossy black button in a satin ring, unlit
-        let touchTop = MacBookModel.pbr(1, 1, 1, metal: 0.0, rough: 0.45)        // (black glass in a thin metal ring, no backlight)
+        let touchTop = MacBookModel.pbr(1, 1, 1, metal: 1.0, rough: 0.35)        // (black glass in a thin metal ring, no backlight)
         touchTop.diffuse.contents = MacBookModel.touchRing()
         base.addChildNode(node(kb.touchSides, keySide))
         base.addChildNode(node(kb.touchTop, touchTop))
@@ -192,7 +193,7 @@ final class MacBookModel {
         let padRect = MacBookModel.padRect
         base.addChildNode(node(MacBookModel.hole(padRect, a: 6.0, depth: 0.9, edge: 0.15), aluInner))
         base.addChildNode(node(MacBookModel.floor(padRect, a: 6.0, y: Dim.deckY - 0.9), black))
-        base.addChildNode(node(MacBookModel.slab(padRect.insetBy(dx: 0.32, dy: 0.32), a: 5.7, top: Dim.deckY - 0.06, bottom: Dim.deckY - 0.9, edge: 0.3), pad))
+        base.addChildNode(node(MacBookModel.slab(padRect.insetBy(dx: 0.22, dy: 0.22), a: 5.8, top: Dim.deckY - 0.06, bottom: Dim.deckY - 0.9, edge: 0.3), pad))
         // the speaker grilles beside the keys
         for s in [-1.0, 1.0] {
             let cx = s * (kb.well.maxX + (Dim.width / 2 - kb.well.maxX) * 0.42)
@@ -245,8 +246,8 @@ final class MacBookModel {
         let sx = Dim.screenW / 2, sTop = Dim.lidLen - Dim.bezelTop, sBottom = sTop - Dim.screenH
         body.addChildNode(node(MacBookModel.quad([SIMD3(-sx, sBottom, 0.05), SIMD3(sx, sBottom, 0.05), SIMD3(sx, sTop, 0.05), SIMD3(-sx, sTop, 0.05)], n: SIMD3(0, 0, 1)), screen))
         // the camera in the notch
-        let lensRing = SCNMaterial(); lensRing.lightingModel = .constant; lensRing.diffuse.contents = NSColor(srgbRed: 0.1, green: 0.1, blue: 0.11, alpha: 1)
-        let lens = SCNMaterial(); lens.lightingModel = .constant; lens.diffuse.contents = NSColor(srgbRed: 0.03, green: 0.035, blue: 0.075, alpha: 1)
+        let lensRing = SCNMaterial(); lensRing.lightingModel = .constant; lensRing.diffuse.contents = NSColor(srgbRed: 0.13, green: 0.13, blue: 0.15, alpha: 1)
+        let lens = SCNMaterial(); lens.lightingModel = .constant; lens.diffuse.contents = NSColor(srgbRed: 0.05, green: 0.055, blue: 0.13, alpha: 1)
         body.addChildNode(node(MacBookModel.disc(c: SIMD3(0, sTop - Dim.lensBelow, 0.07), r: 0.55), lensRing))
         body.addChildNode(node(MacBookModel.disc(c: SIMD3(0, sTop - Dim.lensBelow, 0.08), r: 0.42), lens))
         // the glass's reflection, over everything on the lid's face
@@ -256,7 +257,7 @@ final class MacBookModel {
         sheen.lightingModel = .constant
         sheen.diffuse.contents = NSColor.black
         sheen.reflective.contents = MacBookModel.glassEnvironment()
-        sheen.reflective.intensity = 0.34
+        sheen.reflective.intensity = 0.62
         sheen.fresnelExponent = 1.6
         sheen.blendMode = .add
         sheen.writesToDepthBuffer = false
@@ -297,10 +298,10 @@ final class MacBookModel {
         l.shadowMapSize = CGSize(width: 4096, height: 4096)
         l.shadowSampleCount = 32
         l.shadowRadius = 32
-        l.shadowColor = NSColor(white: 0, alpha: 0.38)
+        l.shadowColor = NSColor(white: 0, alpha: 0.32)
         l.automaticallyAdjustsShadowProjection = false
         l.maximumShadowDistance = 5000
-        l.orthographicScale = 300
+        l.orthographicScale = 440
         l.zNear = 1; l.zFar = 3000
         l.shadowBias = 2
         keyLight.light = l
@@ -312,12 +313,12 @@ final class MacBookModel {
         let box = SCNLight()
         box.type = .area
         box.areaType = .rectangle
-        box.areaExtents = simd_float3(700, 260, 1)
-        box.intensity = 2600
+        box.areaExtents = simd_float3(380, 150, 1)
+        box.intensity = 6500
         box.color = NSColor(srgbRed: 0.95, green: 0.96, blue: 1, alpha: 1)
         box.drawsArea = false
         boxLight.light = box
-        boxLight.simdPosition = SIMD3<Float>(300, 400, -760)
+        boxLight.simdPosition = SIMD3<Float>(420, 330, -680)
         boxLight.simdLook(at: SIMD3<Float>(0, 0, 0), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
         root.addChildNode(boxLight)
         let floor = SCNPlane(width: 3000, height: 3000)
@@ -523,13 +524,13 @@ final class MacBookModel {
             func rr(_ r: CGRect, _ q: Double) -> CGPath { CGPath(roundedRect: r, cornerWidth: min(q, r.width / 2), cornerHeight: min(q, r.height / 2), transform: nil) }
             // the chamfer: a thin bright ring, brighter along the top (lit from above)
             let ring = open.insetBy(dx: -0.28, dy: -0.28)
-            let g = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.1, green: 0.1, blue: 0.11, alpha: 1), CGColor(srgbRed: 0.27, green: 0.27, blue: 0.28, alpha: 1)] as CFArray, locations: [0, 1])!
+            let g = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.1, green: 0.1, blue: 0.11, alpha: 1), CGColor(srgbRed: 0.34, green: 0.34, blue: 0.35, alpha: 1)] as CFArray, locations: [0, 1])!
             c.saveGState(); c.addPath(rr(ring, rad + 0.28)); c.clip()
             c.drawLinearGradient(g, start: CGPoint(x: 0, y: ring.minY), end: CGPoint(x: 0, y: ring.maxY), options: [])
             c.restoreGState()
             // the inside: black, its lower wall a little lit
             c.saveGState(); c.addPath(rr(open, rad)); c.clip()
-            let gi = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.075, green: 0.075, blue: 0.08, alpha: 1), CGColor(srgbRed: 0.006, green: 0.006, blue: 0.007, alpha: 1)] as CFArray, locations: [0, 0.45])!
+            let gi = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.05, green: 0.05, blue: 0.055, alpha: 1), CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 1)] as CFArray, locations: [0, 0.4])!
             c.drawLinearGradient(gi, start: CGPoint(x: 0, y: open.minY), end: CGPoint(x: 0, y: open.maxY), options: [])
             switch kind {
             case .usbc:      // the tongue
@@ -546,7 +547,7 @@ final class MacBookModel {
             c.restoreGState()
             out.append((mesh, c.makeImage()!))
         }
-        port(-1, b + 26, 15.0, 3.0, .magsafe); port(-1, b + 45, 8.4, 2.6, .usbc); port(-1, b + 60, 8.4, 2.6, .usbc); port(-1, b + 81, 3.6, 3.6, .jack)
+        port(-1, b + 26, 15.0, 3.0, .magsafe); port(-1, b + 45, 8.4, 2.6, .usbc); port(-1, b + 60, 8.4, 2.6, .usbc); port(-1, b + 100, 3.6, 3.6, .jack)
         port(1, b + 27, 14.2, 4.4, .hdmi); port(1, b + 46, 8.4, 2.6, .usbc); port(1, b + 76, 24.5, 2.3, .sd)
         return out
     }
@@ -631,13 +632,14 @@ final class MacBookModel {
         c.setFillColor(glow ? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1) : CGColor(srgbRed: 0.02, green: 0.02, blue: 0.022, alpha: 1))
         c.fill(CGRect(x: 0, y: 0, width: W, height: H))
         c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1)        // y down, as z runs toward the front
+        if glow { c.setShadow(offset: .zero, blur: 4, color: CGColor(srgbRed: 1, green: 0.9, blue: 0.75, alpha: 0.7)) }     // (a faint bloom round the lit legends)
         let ns = NSGraphicsContext(cgContext: c, flipped: true)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ns
-        let ink = glow ? NSColor(srgbRed: 1.0, green: 0.96, blue: 0.91, alpha: 1) : NSColor(srgbRed: 0.6, green: 0.6, blue: 0.61, alpha: 1)
+        let ink = glow ? NSColor(srgbRed: 0.95, green: 0.91, blue: 0.84, alpha: 1) : NSColor(srgbRed: 0.6, green: 0.6, blue: 0.61, alpha: 1)
         func font(_ mm: Double, _ weight: NSFont.Weight = .regular) -> NSFont {
             let size = CGFloat(mm * s)
-            return NSFont(name: weight == .regular ? "HelveticaNeue" : "HelveticaNeue-Medium", size: size) ?? .systemFont(ofSize: size, weight: weight)
+            return NSFont(name: "HelveticaNeue-Medium", size: size) ?? .systemFont(ofSize: size, weight: weight)     // (medium: holds up small)
         }
         func text(_ t: String, _ f: NSFont, at p: CGPoint, align: Int) {      // align: -1 left, 0 centre, 1 right (p: baseline point)
             let a = NSAttributedString(string: t, attributes: [.font: f, .foregroundColor: ink])
@@ -668,7 +670,11 @@ final class MacBookModel {
                 let modifier = ["control", "option", "command"].contains(w)
                 let wordLeft = left || modifier
                 text(w, f, at: CGPoint(x: wordLeft ? r.minX + pad : r.maxX - pad, y: r.maxY - pad), align: wordLeft ? -1 : 1)
-                if let sym { let fs = font(3.0); text(sym, fs, at: CGPoint(x: left ? r.maxX - pad : r.minX + pad, y: r.minY + pad + fs.capHeight), align: left ? 1 : -1) }
+                if let sym {
+                    let fs = font(3.0), outer = w == "shift"          // (shift: its arrow on the outer side, above the word)
+                    let symLeft = outer ? left : !left
+                    text(sym, fs, at: CGPoint(x: symLeft ? r.minX + pad : r.maxX - pad, y: r.minY + pad + fs.capHeight), align: symLeft ? -1 : 1)
+                }
                 if w == "caps lock" && !glow { c.setFillColor(CGColor(srgbRed: 0.2, green: 0.2, blue: 0.21, alpha: 1)); c.fillEllipse(in: CGRect(x: r.minX + pad, y: r.minY + pad, width: 1.1 * s, height: 1.1 * s)) }
             case .icon(let i): icon(c, i, CGPoint(x: r.midX, y: r.midY - 0.9 * s), s, ink)
             }
@@ -708,7 +714,7 @@ final class MacBookModel {
         let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         c.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
         c.setFillColor(CGColor(srgbRed: 0.012, green: 0.012, blue: 0.014, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
-        c.setStrokeColor(CGColor(srgbRed: 0.2, green: 0.2, blue: 0.21, alpha: 1)); c.setLineWidth(5)
+        c.setStrokeColor(CGColor(srgbRed: 0.32, green: 0.32, blue: 0.33, alpha: 1)); c.setLineWidth(4)
         c.addPath(CGPath(roundedRect: CGRect(x: 14, y: 14, width: W - 28, height: H - 28), cornerWidth: 30, cornerHeight: 30, transform: nil)); c.strokePath()
         return c.makeImage()!
     }
@@ -770,7 +776,7 @@ final class MacBookModel {
         case 6:
             let m = CGMutablePath()
             m.addArc(center: p, radius: 1.3 * u, startAngle: 0, endAngle: 2 * .pi, clockwise: false)
-            m.addArc(center: CGPoint(x: p.x + 0.75 * u, y: p.y - 0.55 * u), radius: 1.1 * u, startAngle: 0, endAngle: 2 * .pi, clockwise: false)
+            m.addArc(center: CGPoint(x: p.x + 0.62 * u, y: p.y - 0.42 * u), radius: 1.12 * u, startAngle: 0, endAngle: 2 * .pi, clockwise: false)
             c.addPath(m); c.fillPath(using: .evenOdd)
         case 7, 9:
             let d: Double = i == 7 ? -1 : 1
@@ -990,6 +996,8 @@ final class MacBookModel {
                 c += SIMD3(0.2, 0.2, 0.21) * box(d, center: SIMD3(-0.2, -0.35, 0.9), halfW: 1.1, halfH: 0.32, soft: 0.4)
                 // overhead soft box: the top edges' highlight
                 c += SIMD3(0.85, 0.85, 0.88) * box(d, center: SIMD3(-0.15, 1, 0.25), halfW: 0.75, halfH: 0.6, soft: 0.45)
+                // a soft box high on the right: the scoop's curved face and the front edge's rounding catch it
+                c += SIMD3(0.5, 0.5, 0.52) * box(d, center: SIMD3(0.5, 0.85, 0.05), halfW: 0.32, halfH: 0.26, soft: 0.25)
                 // a broad soft light behind the camera, low: what faces you (the scoop, the lip) catches a little light
                 c += SIMD3(0.3, 0.3, 0.32) * box(d, center: SIMD3(-0.52, 0.38, 0.77), halfW: 0.4, halfH: 0.25, soft: 0.3)
                 // long strip behind on the right, low: the deck's sheen and the edges

@@ -50,11 +50,16 @@ extension Check {
         let sr = SCNRenderer(device: r.device, options: nil)
         sr.scene = model.scene
         sr.pointOfView = model.cameraNode
-        /// A frame `w` x `h`: drawn at twice the size with 4x multisampling and scaled down with a Lanczos filter, so thin
-        /// lines (the trackpad's gap, the rim's highlight) stay whole at 1x and edges get 16 samples a pixel.
-        func shot(_ w: Int, _ h: Int) -> CGImage {
+        /// A frame `w` x `h`: drawn at twice the size with 4x multisampling and each 2 x 2 block averaged (a box filter: no
+        /// ringing at edges), so thin lines stay whole at 1x and edges get 16 samples a pixel.
+        /// (The big stills and the loop are drawn at their own size with 8x multisampling instead: drawn twice as big, the
+        /// grille's holes reach the GPU's texture filter half resolved and beat into stripes once the picture is halved.)
+        func shot(_ w: Int, _ h: Int, supersample: Bool = false) -> CGImage {
+            guard supersample else {
+                return sr.snapshot(atTime: 0, with: CGSize(width: w, height: h), antialiasingMode: .multisampling8X).cgImage(forProposedRect: nil, context: nil, hints: nil)!
+            }
             let big = sr.snapshot(atTime: 0, with: CGSize(width: w * 2, height: h * 2), antialiasingMode: .multisampling4X).cgImage(forProposedRect: nil, context: nil, hints: nil)!
-            return downscale(big, w, h)
+            return halve(big)
         }
         func png(_ img: CGImage, _ name: String) throws { try Desktop.write(img, to: out(name)) }
 
@@ -146,7 +151,7 @@ extension Check {
                 for (mode, a) in [("dark", 58.0), ("light", 58.0), ("dark", 104.0), ("light", 104.0), ("dark", 14.0)] where what != "windowvideo" {
                     model.angle = a
                     screen(.card, a, window: true)
-                    let img = stage(shot(w, h), dark: mode == "dark")
+                    let img = stage(shot(w, h, supersample: true), dark: mode == "dark")
                     try png(img, "window-\(k)x-\(mode)-\(Int(a)).png")
                 }
                 if what == "window" { continue }
@@ -155,7 +160,7 @@ extension Check {
                     let a = LidMotion.loopAngle(Double(i) / Double(fps))
                     model.angle = a
                     screen(.card, a, window: true)
-                    return stage(shot(w, h), dark: true)
+                    return stage(shot(w, h, supersample: true), dark: true)
                 }
             }
         }
@@ -198,6 +203,24 @@ extension Check {
             let mb = Double(r.device.currentAllocatedSize) / 1_048_576
             note(String(format: "Metal memory allocated by this process: %.0f MB", mb))
         }
+    }
+
+    /// `img` at half its size, each output pixel the average of a 2 x 2 block (in sRGB values, as the GPU would blend).
+    static func halve(_ img: CGImage) -> CGImage {
+        let W = img.width, H = img.height, w = W / 2, h = H / 2
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        var src = [UInt8](repeating: 0, count: W * H * 4)
+        src.withUnsafeMutableBytes { raw in
+            let c = CGContext(data: raw.baseAddress, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.draw(img, in: CGRect(x: 0, y: 0, width: W, height: H))
+        }
+        var dst = [UInt8](repeating: 0, count: w * h * 4)
+        for y in 0..<h { for x in 0..<w { for k in 0..<4 {
+            let a = Int(src[((2 * y) * W + 2 * x) * 4 + k]) + Int(src[((2 * y) * W + 2 * x + 1) * 4 + k]) + Int(src[((2 * y + 1) * W + 2 * x) * 4 + k]) + Int(src[((2 * y + 1) * W + 2 * x + 1) * 4 + k])
+            dst[(y * w + x) * 4 + k] = UInt8((a + 2) / 4)
+        } } }
+        let ctx = CGContext(data: &dst, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return ctx.makeImage()!
     }
 
     /// `img` scaled to `w` x `h` with vImage's high-quality (Lanczos) filter.
