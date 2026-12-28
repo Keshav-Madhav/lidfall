@@ -25,7 +25,7 @@ extension Check {
         }
         say(median(times) < 2, String(format: "a frame of the window's MacBook: %.2f ms GPU (median of 40)", median(times)))
         for e in Effect.allCases {
-            for a in [112.0, 80, 50, 24] {
+            for a in [112.0, 80, 56, 34] {
                 guard let img = s.image(angle: a, effect: e, start: 90) else { continue }
                 try Desktop.write(img, to: (dir as NSString).appendingPathComponent("\(e.function)-\(Int(a)).png"))
             }

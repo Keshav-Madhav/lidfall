@@ -87,7 +87,7 @@ final class Scene {
     }
 
     /// One frame: the lid at `angle` degrees, the effect at the progress that angle means from `start`.
-    func draw(angle: Double, effect: Effect, start: Double, look: Look, into target: MTLTexture, _ b: MTLCommandBuffer) {
+    func draw(angle: Double, effect: Effect, start: Double, look: Look, guide showGuide: Bool = true, into target: MTLTexture, _ b: MTLCommandBuffer) {
         // the effect on its screen
         let p = min(1, max(0, (start - angle) / (start - 4)))
         var v = Visual.settled(p, reference: start)
@@ -149,13 +149,18 @@ final class Scene {
         // window labels it). Behind the lid when the lid is in front of it (below the start angle), over it otherwise.
         let st = start * .pi / 180, SL = V(x: 0, y: sin(st), z: cos(st))
         let past = Float(max(0.45, min(1, 1 - (start - angle - 10) / 40)))
-        func guide() {
+        // (it fades as the lid meets it, so the two never sit on each other; drawn over a lid above the start angle, it's
+        // an outline alone, quieter: its tinted fill there read as a misplaced layer to critics)
+        let meet = Float(max(0, min(1, (abs(angle - start) - 6) / 8)))
+        func guide(over: Bool) {
             func rect2(_ o: V, _ a: V, _ b: V, _ la: Double, _ lb: Double) -> [V] { [o, M.add(o, M.mul(a, la)), M.add(M.add(o, M.mul(a, la)), M.mul(b, lb)), M.add(o, M.mul(b, lb))] }
-            let fill = past * Float(max(0, min(1, (angle - 20) / 40)))     // (its fill fades as the lid comes down: no empty screen)
-            draw(rect2(hinge, X, SL, w, M.lidH), kind: 1, tint: SIMD4(0.56, 0.64, 1, 0.07 * fill), tint2: SIMD4(0.56, 0.64, 1, 0.03 * fill))
-            draw(rect2(hinge, X, SL, w, M.lidH), kind: 2, tint: Scene.rgba(M.col(0x8ea2ff), 0.9), dash: 26, line: 0.006, opacity: past)
+            let fill = over ? 0 : past * meet * Float(max(0, min(1, (angle - 30) / 40)))   // (its fill fades as the lid comes down: no empty screen)
+            if fill > 0 { draw(rect2(hinge, X, SL, w, M.lidH), kind: 1, tint: SIMD4(0.56, 0.64, 1, 0.07 * fill), tint2: SIMD4(0.56, 0.64, 1, 0.03 * fill)) }
+            draw(rect2(hinge, X, SL, w, M.lidH), kind: 2, tint: Scene.rgba(M.col(0x8ea2ff), 0.9), dash: 26, line: 0.006, opacity: past * meet * (over ? 0.7 : 1))
         }
-        if angle < start { guide() }
+        // (always behind the lid: above the start angle only what lies outside the lid shows, never a line across its screen)
+        // (below the start angle only: above it the dashed lid hung off the real one as a stray line, to critics)
+        if showGuide && angle < start { guide(over: false) }
         // 4. the lid
         let rimO = 0.0025
         func rect(_ o: V, _ a: V, _ b: V, _ la: Double, _ lb: Double) -> [V] { [o, M.add(o, M.mul(a, la)), M.add(M.add(o, M.mul(a, la)), M.mul(b, lb)), M.add(o, M.mul(b, lb))] }
@@ -196,7 +201,6 @@ final class Scene {
             draw([b0, M.add(b0, M.mul(X, w - 2 * M.corner)), M.add(M.add(b0, M.mul(X, w - 2 * M.corner)), M.mul(L, 0.002)), M.add(b0, M.mul(L, 0.002))],
                  kind: 1, tint: Scene.rgba(M.col(0x7d88a6), 0.5), tint2: Scene.rgba(M.col(0x7d88a6), 0.5))
         }
-        if angle >= start { guide() }
         e.endEncoding()
     }
 
@@ -212,12 +216,12 @@ final class Scene {
     }
 
     /// A still of the scene, read back (the checks and critics).
-    func image(angle: Double, effect: Effect, start: Double, look: Look = Look()) -> CGImage? {
+    func image(angle: Double, effect: Effect, start: Double, look: Look = Look(), guide: Bool = true) -> CGImage? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: Int(size.width), height: Int(size.height), mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
         guard let t = device.makeTexture(descriptor: d), let b = renderer.queue.makeCommandBuffer() else { return nil }
-        draw(angle: angle, effect: effect, start: start, look: look, into: t, b)
+        draw(angle: angle, effect: effect, start: start, look: look, guide: guide, into: t, b)
         b.commit()
         b.waitUntilCompleted()
         var px = [UInt8](repeating: 0, count: t.width * t.height * 4)
