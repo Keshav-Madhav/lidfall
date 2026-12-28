@@ -11,7 +11,7 @@ import ScreenCaptureKit
 ///   second at most.)
 /// - `stills <n>`: n one-shot pictures of the built-in display at native size, as the Still frame mode takes them;
 ///   latency p50 and p95 (gate: p95 at most 80 ms), replayd's CPU for them, and this process's memory after.
-/// - `stream <seconds>`: a live stream as a fold starts it (half size, BGRA, no cursor, queue depth 3, 60 a second at
+/// - `stream <seconds>`: a live stream as a fold starts it (half size, BGRA, no cursor, queue depth 3, 30 a second at
 ///   most): time to the first frame, frames received, and stop.
 extension Check {
     static func live(_ name: String, _ arg: Double) throws {
@@ -103,7 +103,7 @@ extension Check {
             if let p = CMSampleBufferGetImageBuffer(s) { sizes.insert(CVPixelBufferGetWidth(p)) }
         }
         var started = false
-        c.start(excluding: nil, windows: [], scale: 0.5, fps: 60) { e in started = e == nil }
+        c.start(excluding: nil, windows: [], scale: 0.5, fps: Capture.liveRate) { e in started = e == nil }
         wait(seconds)
         c.stop()
         say(started, "the stream starts")

@@ -96,7 +96,7 @@ final class Agent: NSObject, NSApplicationDelegate {
         settings.onChange.append { [weak self] key in self?.changed(key) }
         settings.watchOthers()
         fold.onEvent = { [weak self] e in self?.event(e) }
-        hotkeys.onPress = { [weak self] in self?.fold.stop(at: Agent.now) }
+        hotkeys.onPress = { [weak self] in self?.log("[fold] let go: a key"); self?.fold.stop(at: Agent.now) }
         // quit by a signal (the updater, `kill`): through terminate, so the sensor's pace is set back on the way out
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig, SIG_IGN)
@@ -346,7 +346,7 @@ final class Agent: NSObject, NSApplicationDelegate {
             Trace.mark("overlay ordered in")
             fold.ready(at: Agent.now)
             s.wake()
-            if live { stream(id, native: native, fps: min(rate, 60)) }
+            if live { stream(id, native: native, fps: Capture.liveRate) }
             Trace.mark("stream asked for")
         }
         if Agent.pretendPictures { return up(PretendCapture.still(native: native)) }
@@ -356,8 +356,8 @@ final class Agent: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The live stream for a fold whose overlay is up: half size, at most 60 frames a second (a video plays at its own
-    /// rate; the overlay still draws at the display's), leaving all of Lidfall out. A stream lingering from a fold a
+    /// The live stream for a fold whose overlay is up: half size, at most 30 frames a second (Capture.liveRate; the
+    /// overlay still draws at the display's), leaving all of Lidfall out. A stream lingering from a fold a
     /// moment ago is reused as it is.
     private func stream(_ id: CGDirectDisplayID, native: CGSize, fps: Int) {
         if let c = capture, c.running, c.excludesApp {
@@ -446,7 +446,10 @@ final class Agent: NSObject, NSApplicationDelegate {
     private func watchForLetGo() {
         guard letGo.isEmpty else { return }
         let ws = NSWorkspace.shared.notificationCenter, nc = NotificationCenter.default, dc = DistributedNotificationCenter.default()
-        let stop: (Notification) -> Void = { [weak self] _ in self?.fold.stop(at: Agent.now) }
+        let stop: (Notification) -> Void = { [weak self] n in
+            if self?.show != nil { self?.log("[fold] let go: \(n.name.rawValue)") }
+            self?.fold.stop(at: Agent.now)
+        }
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
             letGo.append((ws, ws.addObserver(forName: name, object: nil, queue: .main, using: stop)))

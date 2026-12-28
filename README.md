@@ -87,7 +87,7 @@ Try It). Tidewall offers it only on a Mac that has a lid sensor. Lidfall works e
   few hundredths of a millisecond a frame, and only while the window can be seen.
 - **Updates** are checked by a short-lived process of their own, so the agent never loads the network stack.
 - **During a fold:** one still at the display's own size makes the first frame match your desktop exactly. Live adds a
-  ScreenCaptureKit stream at half size, at most 60 frames a second, only while folding and for a moment after; its
+  ScreenCaptureKit stream at half size, at most 30 frames a second, only while folding and for a moment after; its
   frames are drawn once the picture is soft enough that half size looks the same, and the overlay itself drops to half
   size then too. Frames go to Metal as IOSurfaces without a copy; the blur is built on the GPU from each new frame.
   Each effect takes 0.3 to 0.8 ms of GPU per frame at the display's full resolution. Frames are drawn only while

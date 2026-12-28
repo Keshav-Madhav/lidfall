@@ -58,8 +58,9 @@ protocol PictureSource: AnyObject {
 ///   so nothing has to be left out and no stream runs at all.
 /// - Live (the default): the same still first (the overlay's first frame is the desktop exactly), then a
 ///   ScreenCaptureKit stream at half size, only while folding and for a moment after the lid rests: BGRA, no cursor, the
-///   least queue ScreenCaptureKit allows, at most 60 frames a second, leaving Lidfall out. Its frames are drawn once the
-///   picture is soft enough that half size looks the same. Frames come as IOSurfaces and go to Metal without a copy.
+///   least queue ScreenCaptureKit allows, at most 30 frames a second (liveRate), leaving Lidfall out. Its frames are
+///   drawn once the picture is soft enough that half size looks the same. Frames come as IOSurfaces and go to Metal
+///   without a copy.
 final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, PictureSource {
     /// Each new frame, on the main thread.
     var onFrame: (CMSampleBuffer) -> Void = { _ in }
@@ -73,6 +74,11 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, PictureSource {
     private let native: CGSize
     private let queue = DispatchQueue(label: "app.lidfall.capture", qos: .userInteractive)
     private(set) var frames = 0
+    /// The live stream's most frames a second. Its frames are only drawn once the picture is soft, and a video plays at
+    /// 24 to 30 anyway; each frame costs WindowServer a composite of the desktop under the overlay, replayd a copy and the
+    /// agent a new blur chain (most of a frame's GPU time). At 60 (until 2026-12-28) a busy desktop made every other
+    /// frame at 120 Hz a chain frame: 1.5 ms median off screen under load, against 0.2 ms for the rest.
+    static let liveRate = 30
 
     init(display: SCDisplay, native: CGSize) {
         (self.display, self.native) = (display, native)
@@ -95,7 +101,9 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, PictureSource {
         c.showsCursor = false
         c.queueDepth = 3
         c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
-        c.captureResolution = .best
+        // half size is the display's point size (a Retina display's pixels are two to a point): WindowServer composites
+        // at that size directly, rather than at full size and then scaling the result down (.best), a quarter of the work
+        c.captureResolution = scale <= 0.5 ? .nominal : .best
         return c
     }
 

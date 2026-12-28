@@ -58,7 +58,7 @@ extension Check {
         }
         let foldsEnd = CACurrentMediaTime() - t0
         say(played == plan.count, "Try It played \(played) of \(plan.count) folds off screen (each effect live, then Ghost and Fold as stills)")
-        for line in a.lines("[fold] ").filter({ $0.contains(" Hz: first frame") || $0.contains("memory:") }) { note(String(line.dropFirst(7))) }
+        for line in a.lines("[fold] ").filter({ $0.contains(" Hz: first frame") || $0.contains("memory:") || $0.contains("let go:") }) { note(String(line.dropFirst(7))) }
         // the agent's own peak, as each fold measured it (footprint, as Activity Monitor counts it)
         let peaks = a.lines("[fold] memory: peak ").compactMap { l -> Double? in
             l.split(separator: " ").dropFirst(3).first.flatMap { Double($0) }

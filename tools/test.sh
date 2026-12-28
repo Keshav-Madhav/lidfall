@@ -4,6 +4,7 @@
 #   tools/test.sh             both builds
 #   tools/test.sh --dev       the development build only (--release: the release build only)
 #   tools/test.sh --list      says what would run, and runs nothing
+#   tools/test.sh --only resident,folds   just those checks (on a loaded Mac the CPU gates can miss: run them again alone)
 # A FAIL line or a non-zero exit from any check fails the suite. SKIP lines don't: without a Metal device or a lid
 # sensor (a CI runner's virtual machine, an iMac) what needs one is skipped.
 # addon, resident, folds and panel start test copies of the agent (`-addonID test…`): settings of their own, no icon,
@@ -17,17 +18,20 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-list=false; flavours="release dev"
-for arg in "$@"; do
-  case $arg in
+list=false; flavours="release dev"; only=""
+while [ $# -gt 0 ]; do
+  case $1 in
     --list) list=true ;;
     --dev) flavours="dev" ;;
     --release) flavours="release" ;;
-    *) echo "usage: tools/test.sh [--dev | --release] [--list]"; exit 2 ;;
+    --only) shift; only="${1:-}" ;;
+    *) echo "usage: tools/test.sh [--dev | --release] [--only check,check] [--list]"; exit 2 ;;
   esac
+  shift
 done
 
 checks=(manifest motion sensor effects passthrough addon shots update resident folds panel preview)
+if [ -n "$only" ]; then IFS=, read -r -a checks <<<"$only"; fi
 
 if $list; then
   for f in $flavours; do echo "$f: ${checks[*]}"; done

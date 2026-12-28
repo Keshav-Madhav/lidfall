@@ -249,7 +249,8 @@ final class Show: NSObject {
             Trace.mark("the still let go: the chain stands in")
         }
         if Addon.isTestCopy { measure(drawable) }
-        if shownFirst && _stats.firstFrameAt != nil { window.alphaValue = v.coverage }
+        // (only when it changes: each set is a message to WindowServer, and while folding it stays 1)
+        if shownFirst && _stats.firstFrameAt != nil && window.alphaValue != CGFloat(v.coverage) { window.alphaValue = v.coverage }
         shownFirst = true
         if !v.moving { dl.isPaused = true }           // nothing left to change: no more frames until something does
     }
