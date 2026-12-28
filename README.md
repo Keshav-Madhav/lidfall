@@ -2,26 +2,27 @@
 
 <p align="center">Your desktop follows the lid as it closes.</p>
 
-<p align="center"><img src="docs/lidfall.webp" width="760" alt="A MacBook closing its lid three times: its desktop creases like a map, tips back like a card, then sinks under a falling waterline"></p>
+<p align="center"><img src="docs/lidfall.webp" width="760" alt="A MacBook closing its lid three times: its desktop creases like a map, empties from the top down, then tips back like a card"></p>
 
-<p align="center">Free and open source · macOS 14+ · MacBooks with a lid sensor (see <a href="#get-it">Get it</a>)</p>
+<p align="center">Free and open source · macOS 14+ · Most Apple silicon MacBooks (see <a href="#get-it">Get it</a>)</p>
 
-Start to close the lid and your desktop goes with it: it tips back like a card, creases like a map, rolls up like a
-poster or sinks under a falling waterline. Hold the lid still at any angle and your desktop comes back, so you can keep working.
+Start to close the lid and your desktop goes with it: it tips back like a card or creases like a map, in one of seven
+effects. Hold the lid still at any angle and your desktop comes back, so you can keep working.
 Open it again and everything is where it was.
 
 ## Get it
 
-You need macOS 14 or later and a MacBook with Apple silicon and a lid angle sensor. [LidAngleSensor](https://github.com/samhenrigold/LidAngleSensor)'s
-users report that the M1 MacBook Air and the 13-inch M1 and M2 MacBook Pro have no lid sensor that can be read. If yours has none, Lidfall's window says so.
+You need macOS 14 or later and a MacBook with Apple silicon.
+[LidAngleSensor](https://github.com/samhenrigold/LidAngleSensor)'s users report it doesn't work on the M1 MacBook Air
+or the 13-inch M1 and M2 MacBook Pro. Not sure? Lidfall's window tells you.
 
 1. Download [Lidfall.zip](https://github.com/Keshav-Madhav/lidfall/releases/latest/download/Lidfall.zip) from the
    [latest release](https://github.com/Keshav-Madhav/lidfall/releases/latest) and unzip it.
 2. Move Lidfall to your Applications folder and open it.
 3. The first time, macOS stops it, because Lidfall isn't notarised by Apple. Open **System Settings ▸ Privacy &
    Security**, click **Open Anyway** and enter your password. You only do this once.
-4. Click **Allow Screen Recording** in Lidfall's window and turn Lidfall on in System Settings, then click **Try It**
-   to see your effect.
+4. Click **Allow Screen Recording** in Lidfall's window and turn Lidfall on under Privacy & Security ▸ Screen
+   Recording, then click **Try It** to see your effect.
 
 Lidfall keeps itself up to date.
 
@@ -31,8 +32,8 @@ Lidfall keeps itself up to date.
 
 - The window shows a MacBook closing its lid with your effect on its screen. Point at an effect below it to see that
   one, and click to use it. You can drag the drawn MacBook's lid too, and when you move your own lid, it follows.
-- Beside it are the effect's strength, blur and shadow. Settings has the angle where it starts, live or still frame,
-  and the menu bar icon.
+- Beside it are the effect's strength, blur and shadow. Settings has the angle where it starts, whether your desktop
+  comes back when the lid stops, live or still frame, and the menu bar icon.
 - Closing the window doesn't stop Lidfall; opening the app again brings the window back. To quit Lidfall, click Quit
   Lidfall on its About page. To remove it, quit it and move it to the Bin.
 
@@ -40,12 +41,12 @@ Lidfall keeps itself up to date.
 
 | Effect | What it does |
 |---|---|
-| **Card** (the default) | Tips back from the hinge like a card laid down |
+| **Card** (the default) | Tips back, away from you, pivoting on the hinge |
 | Ghost | Shrinks away, pale and see-through |
-| Hinge | Zooms in and blurs while the top corners darken |
-| Roll | Rolls up from the top like a poster |
+| Hinge | Swells, softens and dims from the top corners |
+| Roll | Rolls away from the top down, leaving the dark behind it |
 | Fold | Creases into panels, like a map |
-| Drain | Sinks under a falling waterline |
+| Drain | Empties from the top down |
 | Dusk | Night falls from the top, with a soft light along the bottom |
 
 Every effect starts from your desktop exactly as it is and ends in black. It waits until the lid passes the angle you set
@@ -57,15 +58,15 @@ With Reduce Motion on, Lidfall plays Dusk instead of the effect you chose.
 ## Privacy and signing
 
 Six of the effects bend your desktop, so they need **Screen Recording**, which macOS asks for once. Until you allow
-it, Lidfall plays Dusk, which needs none. By default Lidfall reads your screen as it changes while you fold, in
-graphics memory, so a playing video keeps playing; **Still frame** in Settings takes one picture as the fold starts instead.
-Either way nothing is saved or sent anywhere, and it is let go when the effect lifts. The only thing Lidfall asks the
+it, Lidfall plays Dusk, which needs none. As the lid closes, the effect shows your screen live, so a video keeps
+playing under it; **Still frame** in Settings takes one picture instead. The picture stays in graphics memory, nothing
+is saved or sent anywhere, and it is released when the effect lifts. The only thing Lidfall asks the
 internet is whether there's a new version, and you can turn that off.
 
-Lidfall isn't signed with a paid Apple certificate. The download is signed ad hoc with a fixed identity, so macOS keeps
-its Screen Recording permission across updates. The catch: another program on this Mac could claim the same identity
-and get that permission too. If that worries you, [build it yourself](#build-it-yourself) and sign it with your own
-certificate.
+Lidfall isn't signed with a paid Apple developer certificate. Its own signature stays the same from one version to the
+next, so macOS remembers your Screen Recording permission after updates. An app written on purpose to pose as Lidfall
+could get that permission too. If that matters to you, [build it yourself](#build-it-yourself) and sign it with
+your own certificate.
 
 ## With Tidewall
 

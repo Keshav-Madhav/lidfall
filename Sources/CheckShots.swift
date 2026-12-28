@@ -119,7 +119,7 @@ extension Check {
     /// The picture Tidewall's catalogue shows before Lidfall is installed (Resources/Preview.jpg): the settings window's
     /// MacBook, its lid part way down and Card playing on its screen over the made-up desktop, at blue hour. (Until
     /// 2026-12-28 it was a desktop mid-fold alone, with no MacBook in it: nothing said "lid".) `-previewScale 2`: twice
-    /// the size; `-previewEffect`, `-previewAngle`: another moment.
+    /// the size; `-previewEffect`, `-previewAngle`: another moment (`-previewStart`: the start angle, for the hero).
     static func preview(_ args: [String]) throws {
         guard let out = args.first else { throw Failure("preview <out.jpg>") }
         _ = NSApplication.shared
@@ -132,7 +132,8 @@ extension Check {
         // (-previewHero out.png: the site's hero instead, the MacBook alone on a clear ground, 1400 px wide)
         if let hero = UserDefaults.standard.string(forKey: "previewHero") {
             let size = CGSize(width: 1400, height: (1400 * Scene.pointSize.height / Scene.pointSize.width).rounded())
-            guard let mac = try Scene(renderer: r, size: size, desktop: desk).image(angle: angle, effect: effect, start: 90, guide: false),
+            let start = UserDefaults.standard.object(forKey: "previewStart") == nil ? 90 : UserDefaults.standard.double(forKey: "previewStart")
+            guard let mac = try Scene(renderer: r, size: size, desktop: desk).image(angle: angle, effect: effect, start: start, guide: false),
                   let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: hero) as CFURL, "public.png" as CFString, 1, nil) else { throw Failure("nothing drawn") }
             CGImageDestinationAddImage(dest, mac, nil)
             guard CGImageDestinationFinalize(dest) else { throw Failure("couldn't write \(hero)") }
