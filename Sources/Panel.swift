@@ -45,7 +45,9 @@ final class PanelModel: ObservableObject {
     private var bag = Set<AnyCancellable>()
 
     init() {
-        $effect.combineLatest($hover).sink { [weak self] e, h in self?.preview.effect = h ?? e }.store(in: &bag)
+        Publishers.CombineLatest4($effect, $hover, $permitted, $reduceMotion).sink { [weak self] e, h, ok, rm in
+            self?.preview.effect = h ?? PanelModel.plays(e, permitted: ok, reduceMotion: rm)
+        }.store(in: &bag)
         $startAngle.sink { [weak self] s in self?.preview.start = s }.store(in: &bag)
         $strength.combineLatest($softness, $shadow).sink { [weak self] a, b, c in self?.preview.look = Look(strength: a, softness: b, shadow: c) }.store(in: &bag)
     }
@@ -111,8 +113,13 @@ final class PanelModel: ObservableObject {
         Binding(get: { self[keyPath: p] }, set: { self[keyPath: p] = $0; self.set(key, wire($0)) })
     }
 
-    /// The effect the preview and the card show: the one under the pointer, or the chosen one.
-    var shown: Effect { hover ?? effect }
+    /// What a fold plays now: the chosen effect, or Dusk standing in (no Screen Recording yet, or Reduce Motion).
+    static func plays(_ e: Effect, permitted: Bool, reduceMotion: Bool) -> Effect { (e.needsDesktop && !permitted) || reduceMotion ? .dusk : e }
+    var plays: Effect { PanelModel.plays(effect, permitted: permitted, reduceMotion: reduceMotion) }
+    /// Dusk is standing in for the chosen effect.
+    var standIn: Bool { plays != effect }
+    /// What the preview shows: the effect under the pointer, or what a fold plays now.
+    var shown: Effect { hover ?? plays }
 }
 
 // MARK: the family's look (Tidewall's window, in Lidfall's blue hour)
@@ -136,6 +143,18 @@ enum Look2 {
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.125, green: 0.129, blue: 0.145, alpha: 1) : NSColor(srgbRed: 0.918, green: 0.925, blue: 0.945, alpha: 1)
     })
     static let line = Color.primary.opacity(0.09)
+    /// A disabled slider's knob: solid, a step down from white in both modes.
+    static let knobOff = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.55, alpha: 1) : NSColor(white: 0.93, alpha: 1)
+    })
+    /// The stand-in's colour: an amber dark enough to read on white (orange was about 2:1), orange in the dark.
+    static let amber = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 1.0, green: 0.66, blue: 0.3, alpha: 1) : NSColor(srgbRed: 0.6, green: 0.32, blue: 0.0, alpha: 1)
+    })
+    /// A chosen segment: the card in light, a lighter grey in the dark (the dark card all but vanished in its well).
+    static let raised = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.36, green: 0.36, blue: 0.38, alpha: 1) : .white
+    })
 }
 
 private struct CardBack: ViewModifier {
@@ -153,6 +172,8 @@ extension View { fileprivate func card(_ r: CGFloat = 12) -> some View { modifie
 
 struct SettingsView: View {
     @ObservedObject var m: PanelModel
+    /// (shots) taller than the window, so a scrolling page is pictured whole
+    var height = PanelHost.size.height
 
     var body: some View {
         HStack(spacing: 0) {
@@ -171,7 +192,7 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: PanelHost.size.width, height: PanelHost.size.height)
+        .frame(width: PanelHost.size.width, height: height)
         .ignoresSafeArea()                                      // (the page lays out its own title-bar room)
         .tint(Look2.accentFill)
     }
@@ -197,6 +218,10 @@ private struct Sidebar: View {
             }
             .padding(.horizontal, 10)
             Spacer()
+            if !m.menuBarIcon && m.tidewall == "none" {               // (otherwise the way back is the icon, or Tidewall's menu)
+                Text("Lidfall keeps running when you close this window. Open it again from Spotlight.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 22).padding(.bottom, 2)
+            }
             StatusCard(m: m).padding(10)
         }
     }
@@ -224,38 +249,29 @@ private struct NavRow: View {
     }
 }
 
-/// The sidebar's foot, as Tidewall's "now showing" card: is Lidfall on, what it waits for, the lid live, and the switch.
+/// The sidebar's foot, as Tidewall's "now showing" card: is Lidfall on and what plays, with its switch. One line: what
+/// the state means is said once, by the page's note.
 private struct StatusCard: View {
     @ObservedObject var m: PanelModel
-    private var state: (dot: Color, title: String, detail: String) {
-        if !m.sensor { return (.secondary, "No lid sensor", "This Mac has no lid angle sensor.") }
-        if !m.enabled { return (Color.secondary.opacity(0.6), "Off", "Your desktop won’t move when you close the lid.") }
-        if m.shownNeedsPermission { return (.orange, "Playing Dusk for now", "Until Screen Recording is allowed.") }
-        return (.green, "On · \(m.effect.rawValue)", "Plays below \(Int(m.startAngle.rounded()))°")
+    private var state: (dot: Color, title: String) {
+        if !m.sensor { return (.secondary, "No lid sensor") }
+        if !m.enabled { return (Color.secondary.opacity(0.6), "Off") }
+        if m.standIn { return (.orange, "On · Dusk") }          // (why: the page's note)
+        return (.green, "On · \(m.effect.rawValue)")
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Circle().fill(state.dot).frame(width: 8, height: 8)
-                Text(state.title).font(.system(size: 12.5, weight: .semibold))
-            }
-            Text(state.detail).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 8) {
+            Circle().fill(state.dot).frame(width: 8, height: 8)
+            Text(state.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 6)
             if m.sensor {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text("Lid at").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    Text(m.angle.map { "\(Int($0.rounded()))°" } ?? "–").font(.system(size: 22, weight: .medium)).monospacedDigit()
-                }
-                .accessibilityElement(children: .combine)
-            }
-            if m.sensor {
-                Button { m.enabled.toggle(); m.set("enabled", m.enabled) } label: {
-                    Text(m.enabled ? "Turn Off" : "Turn On").font(.system(size: 13, weight: .medium)).frame(maxWidth: .infinity).frame(height: 28)
-                }
-                .buttonStyle(SoftButton())
-                .help(Settings.field("enabled")?.help ?? "")
+                Toggle("", isOn: Binding(get: { m.enabled }, set: { m.enabled = $0; m.set("enabled", $0) }))
+                    .toggleStyle(FamilySwitch()).labelsHidden()
+                    .help(Settings.field("enabled")?.help ?? "")
+                    .accessibilityLabel("Lidfall")
             }
         }
-        .padding(12)
+        .padding(.horizontal, 12).frame(height: 48)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
@@ -294,41 +310,48 @@ private struct EffectPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // a note, when there is one, takes the subtitle's place: nothing under it moves
-            if let note = Banner.note(m) {
-                Text("Effect").font(.system(size: 26, weight: .bold))
-                BannerCard(note: note).padding(.top, 8)
-            } else {
-                PageTitle(title: "Effect", sub: "Start to close the lid and your desktop goes with it.")
-            }
+            PageTitle(title: "Effect", sub: "Start to close the lid and your desktop goes with it.")
+            let note = Banner.note(m)
+            if let note { BannerCard(note: note).padding(.top, 10) }
             HStack(alignment: .top, spacing: 16) {
                 Stage(m: m)
                 EffectCard(m: m)
             }
             .frame(height: Scene.pointSize.height)                   // (the card as tall as the preview, never taller)
-            .padding(.top, 18)
-            Text("All effects").font(.system(size: 15, weight: .semibold)).padding(.top, 24)
+            .padding(.top, note == nil ? 18 : 10)
+            Text("All effects").font(.system(size: 15, weight: .semibold)).padding(.top, note == nil ? 24 : 12)
             Tiles(m: m).padding(.top, 10)
         }
-        .padding(.horizontal, 32).padding(.top, 54).padding(.bottom, 24)
+        .padding(.horizontal, 32).padding(.top, 54).padding(.bottom, 18)
     }
 }
 
-/// One note at a time, the most useful first: no sensor, off, the permission, Tidewall now carrying the controls,
-/// Reduce Motion.
+/// One note at a time, the most useful first, each with what to do about it: no sensor, off, the permission, Tidewall
+/// now carrying the controls, Reduce Motion. Said here only (the sidebar has one word, the card none).
 private enum Banner {
-    struct Note { let icon, text: String; var button: String? = nil; var prominent = true; var action: () -> Void = {} }
+    enum Tone { case info, warning, quiet }
+    struct Note { var icon: String; var title: String? = nil; let text: String; var button: String? = nil; var prominent = true; var tone = Tone.info; var image: NSImage? = nil; var action: () -> Void = {} }
     static func note(_ m: PanelModel) -> Note? {
-        if !m.sensor { return Note(icon: "exclamationmark.triangle", text: "This Mac has no lid angle sensor, so there’s nothing for Lidfall to follow. The preview still shows each effect.") }
-        if !m.enabled { return Note(icon: "power", text: "Lidfall is off. Your desktop stays put when you close the lid.") }   // (Turn On is in the sidebar: one button for it)
+        if !m.sensor { return Note(icon: "exclamationmark.triangle.fill", title: "This Mac has no lid sensor.", text: "Lidfall needs one to follow the lid. The preview and Try It still show each effect.", tone: .warning) }
+        if !m.enabled {
+            return Note(icon: "power", text: "Lidfall is off. Your desktop stays put when you close the lid.", button: "Turn On", tone: .quiet) {
+                m.enabled = true; m.set("enabled", true)
+            }
+        }
         if m.shownNeedsPermission {
             return Note(icon: "rectangle.dashed.badge.record",
-                        text: "\(m.effect.rawValue) needs Screen Recording. Until you allow it, Dusk plays.")
+                        text: "\(m.effect.rawValue) bends a picture of your desktop, so it needs Screen Recording. The picture is never saved or sent. Until then, Dusk plays.",
+                        button: "Allow Screen Recording…", action: allowScreenRecording)
         }
         if m.governed && !m.governedNoteSeen {
             return Note(icon: "menubar.rectangle", text: "Lidfall’s controls are in Tidewall’s menu now. You can still change everything here.",
-                        button: "OK", prominent: false) { m.governedNoteSeen = true; m.set("governedNoteSeen", true) }
+                        button: "OK", prominent: false, image: Tidewall.icon) { m.governedNoteSeen = true; m.set("governedNoteSeen", true) }
         }
-        if m.reduceMotion && m.effect != .dusk { return Note(icon: "figure.walk.motion", text: "Reduce Motion is on, so Lidfall plays Dusk whichever effect you pick.") }
+        if m.reduceMotion && m.effect != .dusk {
+            return Note(icon: "figure.walk.motion", text: "Reduce Motion is on, so Lidfall plays Dusk whichever effect you choose.", button: "Accessibility Settings…", prominent: false) {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Display")!)
+            }
+        }
         return nil
     }
 
@@ -339,28 +362,49 @@ private enum Banner {
     }
 }
 
+/// Tidewall's own icon, when it's on this Mac (read only).
+enum Tidewall {
+    static let icon: NSImage? = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "app.tidewall").map { NSWorkspace.shared.icon(forFile: $0.path) }
+}
+
 private struct BannerCard: View {
     let note: Banner.Note
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: note.icon).font(.system(size: 15)).foregroundStyle(Look2.accent).frame(width: 22)
-            Text(note.text).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+            if let img = note.image { Image(nsImage: img).resizable().interpolation(.high).frame(width: 24, height: 24) }
+            else { Image(systemName: note.icon).font(.system(size: 15)).foregroundStyle(iconColor).frame(width: 22) }
+            ((note.title.map { Text($0 + " ").fontWeight(.semibold) } ?? Text("")) + Text(note.text)).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let b = note.button {
-                if note.prominent { Button(b, action: note.action).buttonStyle(.borderedProminent).controlSize(.regular) }
-                else { Button(b, action: note.action).buttonStyle(.bordered).controlSize(.regular) }   // (a dismissal isn't the page's main action)
+                if note.prominent { Button(b, action: note.action).buttonStyle(.borderedProminent).controlSize(.regular).fixedSize() }
+                else { Button(b, action: note.action).buttonStyle(SoftButton2()).fixedSize() }   // (a dismissal isn't the page's main action)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .frame(minHeight: 44)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Look2.accentSoft))
+        .frame(minHeight: 46)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(fill))
+    }
+    private var iconColor: Color { note.tone == .warning ? .orange : note.tone == .quiet ? .secondary : Look2.accent }
+    private var fill: Color { note.tone == .warning ? Color.orange.opacity(0.13) : note.tone == .quiet ? Color.primary.opacity(0.05) : Look2.accentSoft }
+}
+
+/// A plain button on a card, as Tidewall's .btn: readable in both modes.
+private struct SoftButton2: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 13, weight: .medium))
+            .padding(.horizontal, 14).frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Look2.card.opacity(configuration.isPressed ? 0.7 : 1)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
     }
 }
 
-/// The preview: a MacBook whose lid closes as its screen plays the effect.
+/// The preview: a MacBook whose lid closes as its screen plays the effect. Its one angle readout says whose angle it is:
+/// the demo's, or your lid's while it follows it.
 private struct Stage: View {
     @ObservedObject var m: PanelModel
     @ObservedObject var driver: PreviewDriver
+    @State private var over = false
     init(m: PanelModel) { self.m = m; driver = m.preview }
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -369,23 +413,32 @@ private struct Stage: View {
                 .accessibilityLabel("Preview of \(m.shown.rawValue): a MacBook closing its lid. Drag it up or down to move the lid.")
             // the dashed lid's label, at its top corner, as the camera puts it
             let at = Scene.startLabel(start: m.startAngle)
-            Text("Plays below \(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look2.accent)
-                .fixedSize().frame(width: 140, alignment: .trailing)
-                .position(x: at.x - 76, y: at.y - 2)
+            if Double(m.pretend ? Int(m.stillAngle) : driver.shownAngle) < m.startAngle - 14 {   // (only once the lid is well clear of the dashed one: near it, the label ran into the lid)
+            Text("Starts below \(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                .fixedSize().frame(width: 140, alignment: .leading)
+                .position(x: at.x + 78, y: at.y + 16)            // (just inside the dashed lid's top corner: beside it, it ran off the stage)
+                .transition(.opacity)
+            }
             VStack(alignment: .leading) {
                 HStack(alignment: .top) {
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(following ? "Your lid" : "Demo").font(.system(size: 11, weight: .medium)).foregroundStyle(following ? Look2.accent : .secondary)
                         Text("\(m.pretend ? Int(m.stillAngle) : driver.shownAngle)°").font(.system(size: 20, weight: .regular)).monospacedDigit()
-                        Text(following ? "your lid" : "preview").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
+                    .accessibilityElement(children: .combine)
                 }
                 Spacer()
                 HStack {
                     Spacer()
-                    Label(hint, systemImage: following ? "laptopcomputer" : "hand.draw").font(.system(size: 11.5, weight: .medium))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule().fill(.thinMaterial))
+                    if let foot {
+                        Label(foot.text, systemImage: foot.icon).font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(foot.tint ?? .primary)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Capsule().fill(Look2.card.opacity(0.92)))
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                            .transition(.opacity)
+                    }
                     Spacer()
                 }
             }
@@ -395,12 +448,16 @@ private struct Stage: View {
         .frame(width: Scene.pointSize.width, height: Scene.pointSize.height)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { over = h } }
     }
     private var following: Bool { m.pretend ? m.shotFollowing : driver.motion.following }
-    private var hint: String {
-        if following { return "Following your lid" }
-        if m.pretend { return "Drag the lid up or down" }
-        return driver.motion.holding ? "Let go and it plays on its own again" : "Drag the lid up or down"
+    /// One line at the stage's foot: what it previews, Dusk standing in, or (with the pointer over it) how to move it.
+    private var foot: (icon: String, text: String, tint: Color?)? {
+        if let h = m.hover, h != m.effect { return ("eye", "Previewing \(h.rawValue)", Look2.accent) }
+        if m.standIn { return ("moon.stars", m.reduceMotion ? "Dusk plays while Reduce Motion is on" : "Dusk plays for now", Look2.amber) }
+        if following { return nil }                              // (the readout says "Your lid")
+        if driver.motion.holding && !m.pretend { return ("hand.draw", "Let go and the demo plays again", nil) }
+        return over ? ("hand.draw", "Drag the lid up or down", nil) : nil
     }
 }
 
@@ -419,61 +476,63 @@ private struct Chip: View {
 
 private struct EffectCard: View {
     @ObservedObject var m: PanelModel
-    /// While the pointer is over another effect's tile the whole page shows that one: the preview plays it and the card
-    /// describes it (a card about the chosen effect beside a preview of another read as a contradiction to three critics).
-    private var previewing: Bool { m.hover != nil && m.hover != m.effect }
-    /// What the card says about the shown effect, in one short line. Nothing the banner or the sidebar already says.
-    private var state: (dot: Color, text: String)? {
-        let e = m.effect
-        if previewing { return (Look2.accent, "Click its tile to use it") }
-        if !m.sensor || !m.enabled { return nil }
-        if e.needsDesktop && !m.permitted { return (.orange, "Needs Screen Recording") }
-        if m.reduceMotion && e != .dusk { return (.orange, "Dusk plays instead (Reduce Motion)") }
-        return (.green, "In use")
-    }
-    private var waiting: Bool { !previewing && m.effect.needsDesktop && !m.permitted && m.sensor && m.enabled }
-    private var caption: String? {
-        if previewing || !m.sensor || !m.enabled { return nil }
-        if waiting { return "The picture never leaves this Mac." }
-        return "Plays once on your screen. Press Esc to stop it."
-    }
     var body: some View {
-        let e = m.shown
+        let e = m.effect, dusk = e == .dusk
         VStack(alignment: .leading, spacing: 0) {
             Text(e.rawValue).font(.system(size: 22, weight: .bold))
-            Text(e.about).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
-            if let state {
-                StateChip(dot: state.dot, text: state.text).padding(.top, 14)
-            }
-            if !waiting && m.sensor {
-                Label(e.needsDesktop ? "Uses Screen Recording" : "Needs no permission", systemImage: e.needsDesktop ? "rectangle.dashed.badge.record" : "checkmark.shield")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.top, 8)
-            }
-            Spacer(minLength: 16)
-            if waiting {
-                Button { allow() } label: {
-                    Text("Allow Screen Recording…").font(.system(size: 13.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 30)
+            Text(e.about).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 5)
+            Label(e.needsDesktop ? "Uses Screen Recording" : "No permission needed", systemImage: e.needsDesktop ? "rectangle.dashed.badge.record" : "checkmark.shield")
+                .font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.top, 8)
+            Rectangle().fill(Look2.line).frame(height: 0.5).padding(.top, 14).padding(.bottom, 4)
+            // how it looks, beside the preview that shows it (Dusk has no strength or blur: only what it uses)
+            if !dusk {
+                // (resting while Dusk stands in: they change nothing that plays now)
+                Group {
+                    CompactSlider(m: m, key: "strength", value: m.bind(\.strength, "strength"), text: abs(m.strength - 0.5) < 0.03 ? "Normal" : m.strength < 0.5 ? "Gentler" : "Stronger")
+                    CompactSlider(m: m, key: "softness", value: m.bind(\.softness, "softness"), text: "\(Int((m.softness * 100).rounded()))%")
                 }
-                .buttonStyle(.borderedProminent)
-                Button { m.act("try") } label: { Text("Try Dusk").frame(maxWidth: .infinity).frame(height: 24) }
-                    .buttonStyle(.bordered)
-                    .padding(.top, 8)
-            } else if m.enabled && m.sensor && !previewing {
-                Button { m.act("try") } label: {
-                    Text("Try It").font(.system(size: 13.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 30)
-                }
-                .buttonStyle(.borderedProminent)
+                .disabled(m.standIn)
+                if m.standIn { Text("Strength and Blur apply when \(e.rawValue) plays.").font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 6) }
             }
-            if let caption { Text(caption).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 7) }
+            CompactSlider(m: m, key: "shadow", value: m.bind(\.shadow, "shadow"), text: "\(Int((m.shadow * 100).rounded()))%")
+            let can = m.enabled, label = m.standIn ? "Try Dusk" : "Try It"
+            // (the page's one prominent button: the note's, when it has one)
+            let quiet = !can || Banner.note(m)?.prominent == true && Banner.note(m)?.button != nil
+            Group {
+                if quiet { Button(label) { m.act("try") }.buttonStyle(.bordered) }
+                else { Button(label) { m.act("try") }.buttonStyle(.borderedProminent) }
+            }
+            .controlSize(.regular)
+            .disabled(!can)
+            .padding(.top, 16)
+            Text(can ? "Plays once on your screen. Esc stops it." : "Turn Lidfall on to try it.").font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.top, 6)
+            Spacer(minLength: 0)
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)   // (the preview's height, its button at the foot)
         .card()
     }
-    private func allow() {
-        if !CGRequestScreenCaptureAccess() {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+}
+
+/// A look setting in the card: its name and value on one line, the slider under them.
+private struct CompactSlider: View {
+    @ObservedObject var m: PanelModel
+    let key: String
+    let value: Binding<Double>
+    let text: String
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(Settings.field(key)?.label ?? key).font(.system(size: 12.5))
+                Spacer()
+                Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+            }
+            FamilySlider(value: value, range: Settings.range(key), step: 0.01, label: Settings.field(key)?.label ?? key, valueText: text)
         }
+        .padding(.top, 8)
+        .opacity(enabled ? 1 : 0.5)
+        .help(Settings.field(key)?.help ?? "")
     }
 }
 
@@ -514,10 +573,18 @@ private struct Tile: View {
                 .aspectRatio(1.53, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(on ? Look2.accent : Color.primary.opacity(hover ? 0.16 : 0.08), lineWidth: on ? 2 : 1))
-                .brightness(hover && !on ? 0.06 : 0)
+                    .strokeBorder(on ? Look2.accent : Color.primary.opacity(hover ? 0.3 : 0.08), lineWidth: on ? 2 : 1))
+                .overlay(alignment: .topTrailing) {
+                    if e.needsDesktop && !m.permitted {
+                        Image(systemName: "rectangle.dashed.badge.record").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color(white: 0.15))
+                            .padding(4).background(Circle().fill(Color.white.opacity(0.88))).padding(5)
+                            .help("Needs Screen Recording")
+                    }
+                }
+                .shadow(color: .black.opacity(hover && !on ? 0.2 : 0), radius: 7, y: 4)
+                .offset(y: hover && !on ? -3 : 0)
                 HStack(spacing: 4) {
-                    Text(e.rawValue).font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? Color.primary : Color.primary.opacity(0.72))
+                    Text(e.rawValue).font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? Color.primary : Color.primary.opacity(hover ? 0.9 : 0.72))
                     if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Look2.accent) }
                 }
             }
@@ -539,72 +606,134 @@ private struct Tile: View {
 
 private struct SettingsPage: View {
     @ObservedObject var m: PanelModel
+    private func f(_ k: String) -> Field { Settings.field(k)! }
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            PageTitle(title: "Settings", sub: "When it plays, how it looks, and how Lidfall runs.")
-            HStack(alignment: .top, spacing: 20) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Settings").font(.system(size: 26, weight: .bold))
                 VStack(alignment: .leading, spacing: 20) {
                     GroupBox2(title: "When it plays") {
-                        SliderRow(label: "Plays below", help: "The lid angle where the effect begins. Nudges under 3° do nothing.",
+                        SliderRow(label: f("startAngle").label, help: f("startAngle").help,
                                   value: m.bind(\.startAngle, "startAngle"), range: 40...140, step: 1, text: "\(Int(m.startAngle.rounded()))°")
-                        RowX(label: "Clear when still", help: "Hold the lid still at any angle and your desktop comes back, so you can work at that angle.") {
-                            Toggle("", isOn: m.bind(\.clearWhenStill, "clearWhenStill")).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        RowX(label: f("clearWhenStill").label, help: f("clearWhenStill").help) {
+                            Toggle("", isOn: m.bind(\.clearWhenStill, "clearWhenStill")).toggleStyle(FamilySwitch()).labelsHidden()
                         }
-                        SliderRow(label: "Clear after", value: m.bind(\.stillDelay, "stillDelay"), range: 1...5, step: 0.5,
+                        SliderRow(label: f("stillDelay").label, help: f("stillDelay").help, value: m.bind(\.stillDelay, "stillDelay"), range: 1...5, step: 0.5,
                                   text: m.stillDelay == 1 ? "1 second" : m.stillDelay.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(m.stillDelay)) seconds" : String(format: "%.1f seconds", m.stillDelay),
-                                  dim: !m.clearWhenStill)
+                                  indent: true)
                             .disabled(!m.clearWhenStill)
                     }
-                    GroupBox2(title: "Look") {
-                        SliderRow(label: "Softness", help: "How much your desktop blurs as the lid comes down.",
-                                  value: m.bind(\.softness, "softness"), range: 0...1, step: 0.01, text: "\(Int((m.softness * 100).rounded()))%")
-                        SliderRow(label: "Strength", help: "How far the effect goes at each angle.", value: m.bind(\.strength, "strength"), range: 0...1, step: 0.01,
-                                  text: abs(m.strength - 0.5) < 0.03 ? "Normal" : m.strength < 0.5 ? "Gentler" : "Stronger")
-                        SliderRow(label: "Shadow", help: "How dark it gets toward the edges.",
-                                  value: m.bind(\.shadow, "shadow"), range: 0...1, step: 0.01, text: "\(Int((m.shadow * 100).rounded()))%")
-                    }
-                }
-                VStack(alignment: .leading, spacing: 20) {
                     GroupBox2(title: "While the lid closes") {
-                        StackRow(label: "Desktop", help: !m.effect.needsDesktop ? "Dusk draws over your desktop, so it needs no picture of it."
-                                 : m.capture == .live ? "Windows and videos keep moving as the lid closes." : "One picture as the lid starts to close. Lighter on your Mac.") {
-                            Picker("", selection: m.bind(\.capture, "capture", wire: { $0.rawValue })) {
-                                Text("Live").tag(CaptureMode.live)
-                                Text("Still frame").tag(CaptureMode.still)
-                            }
-                            .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!m.effect.needsDesktop)
+                        RowX(label: f("capture").label, help: !m.effect.needsDesktop ? "Dusk draws over your desktop, so it needs no picture of it."
+                             : m.capture == .live ? "Windows and videos keep moving as the lid closes." : "One picture as the lid starts to close, which uses less power.") {
+                            Segments(selection: m.bind(\.capture, "capture", wire: { $0.rawValue }), options: [(CaptureMode.live, "Live"), (.still, "Still frame")])
+                                .disabled(!m.effect.needsDesktop)
                         }
-                        StackRow(label: "Smoothness", help: m.smoothness == "60" ? "60 frames a second, always." : "As smooth as your display on power, 60 Hz on battery.") {
-                            Picker("", selection: m.bind(\.smoothness, "smoothness")) {
-                                Text("Automatic").tag("Display")
-                                Text("60 Hz").tag("60")
-                            }
-                            .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        RowX(label: f("smoothness").label, help: m.smoothness == "60" ? "60 frames a second, always." : "Your display’s own rate when plugged in, 60 Hz on battery.") {
+                            Segments(selection: m.bind(\.smoothness, "smoothness"), options: [("Display", "Automatic"), ("60", "60 Hz")])
                         }
                     }
                     GroupBox2(title: "General") {
                         if m.tidewall == "none" {
                             RowX(label: "Menu bar icon", help: "Opens this window from the menu bar.") {
-                                Toggle("", isOn: m.bind(\.menuBarIcon, "menuBarIcon")).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                                Toggle("", isOn: m.bind(\.menuBarIcon, "menuBarIcon")).toggleStyle(FamilySwitch()).labelsHidden()
                             }
                             if let on = m.login {
                                 RowX(label: "Open at login", help: "Starts Lidfall quietly when you log in.") {
                                     Toggle("", isOn: Binding(get: { on }, set: { m.login = $0; m.act($0 ? "loginOn" : "loginOff") }))
-                                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                                        .toggleStyle(FamilySwitch()).labelsHidden()
                                 }
                             }
                         } else {
-                            RowX(label: "Started by Tidewall", help: "Tidewall starts Lidfall and shows its controls in its own menu.") { EmptyView() }
+                            RowX(label: "Started by Tidewall", help: "Lidfall’s controls are in Tidewall’s menu.") {
+                                Button("Open Tidewall") { openTidewall(m) }.buttonStyle(SoftButton2())
+                            }
                         }
-                        RowX(label: "Update automatically", help: "Looks for a new version now and then, and installs it while you’re away.") {
-                            Toggle("", isOn: m.bind(\.autoUpdate, "autoUpdate")).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        RowX(label: f("autoUpdate").label, help: f("autoUpdate").help) {
+                            Toggle("", isOn: m.bind(\.autoUpdate, "autoUpdate")).toggleStyle(FamilySwitch()).labelsHidden()
+                        }
+                    }
+                    GroupBox2(title: "Keyboard") {
+                        RowX(label: "Stop an effect", help: "Works in any app, while an effect plays.") {
+                            Text("Esc  or  ⌃⌥⌘L").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
                         }
                     }
                 }
+                .padding(.top, 22)
             }
-            .padding(.top, 20)
+            .padding(.horizontal, 32).padding(.top, 54).padding(.bottom, 28)
         }
-        .padding(.horizontal, 32).padding(.top, 54).padding(.bottom, 24)
+        .scrollIndicators(.automatic)
+    }
+}
+
+private struct KeyCap: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.system(size: 11.5, weight: .medium)).padding(.horizontal, 7).frame(height: 22)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+    }
+}
+
+/// Tidewall's page for Lidfall (Tidewall opens itself if it isn't running).
+private func openTidewall(_ m: PanelModel) {
+    DistributedNotificationCenter.default().postNotificationName(.init("app.tidewall.show"), object: nil, userInfo: ["page": "addon:lidfall", "id": Addon.id],
+                                                                 deliverImmediately: true)
+    if m.tidewall == "none", let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "app.tidewall") {
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
+
+/// Tidewall's switch: its own drawing (AppKit's switch draws itself inactive in a window that isn't key, and in the
+/// off-screen shots), the accent when on.
+private struct FamilySwitch: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        Button { withAnimation(.easeOut(duration: 0.2)) { configuration.isOn.toggle() } } label: {
+            ZStack(alignment: on ? .trailing : .leading) {
+                Capsule().fill(on ? Look2.accentFill : Color(white: 0.47).opacity(0.32))
+                Circle().fill(Color.white).shadow(color: .black.opacity(0.25), radius: 1.5, y: 1).padding(2)
+            }
+            .frame(width: 38, height: 22)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.42)
+        .accessibilityElement()
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(on ? "On" : "Off")
+    }
+}
+
+/// Tidewall's segmented control: a soft well, the chosen one raised on a card.
+private struct Segments<T: Hashable>: View {
+    @Binding var selection: T
+    let options: [(T, String)]
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.0) { value, label in
+                let on = value == selection
+                Button { withAnimation(.easeOut(duration: 0.15)) { selection = value } } label: {
+                    ZStack {
+                        Text(label).font(.system(size: 12, weight: .semibold)).hidden()       // (the width it needs when chosen)
+                        Text(label).font(.system(size: 12, weight: on ? .semibold : .regular))
+                    }
+                        .padding(.horizontal, 11).frame(height: 24)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on ? Look2.raised : .clear)
+                            .shadow(color: .black.opacity(on ? 0.14 : 0), radius: 1.5, y: 1))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(white: 0.47).opacity(0.14)))
+        .fixedSize()
+        .opacity(enabled ? 1 : 0.42)
     }
 }
 
@@ -655,9 +784,11 @@ private struct RowX<C: View>: View {
     let label: String
     var help: String? = nil
     var dim = false
+    var icon: NSImage? = nil
     @ViewBuilder let control: C
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
+            if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 28, height: 28) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(label).font(.system(size: 13))
                 if let help { Text(help).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
@@ -671,8 +802,8 @@ private struct RowX<C: View>: View {
     }
 }
 
-/// A slider row: the label and the value on one line, the slider the row's full width under them, the help under
-/// that (beside a slider, help text wraps into a narrow column).
+/// A slider row: the label and the value on one line, the help under the label (as every row has it), the slider the
+/// row's full width under them.
 private struct SliderRow: View {
     let label: String
     var help: String? = nil
@@ -680,23 +811,66 @@ private struct SliderRow: View {
     let range: ClosedRange<Double>
     let step: Double
     let text: String
-    var dim = false
+    var ends: (String, String)? = nil
+    var indent = false
+    @Environment(\.isEnabled) private var enabled
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline) {
                 Text(label).font(.system(size: 13))
                 Spacer()
                 Text(text).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
             }
-            // continuous as you drag; the value is rounded to its step on the way to the agent
-            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = ($0 / step).rounded() * step }), in: range)
-                .controlSize(.small)
-                .accessibilityLabel(label)
-                .accessibilityValue(text)
-            if let help { Text(help).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            .opacity(enabled ? 1 : 0.45)
+            if let help { Text(help).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).opacity(enabled ? 1 : 0.45) }
+            HStack(spacing: 8) {
+                if let ends { Text(ends.0).font(.system(size: 10.5)).foregroundStyle(.tertiary).monospacedDigit() }
+                FamilySlider(value: value, range: range, step: step, label: label, valueText: text)
+                if let ends { Text(ends.1).font(.system(size: 10.5)).foregroundStyle(.tertiary).monospacedDigit() }
+            }
+            .padding(.top, 5)
         }
-        .opacity(dim ? 0.5 : 1)
-        .padding(.horizontal, 14).padding(.vertical, 11)
+        .padding(.leading, indent ? 32 : 14).padding(.trailing, 14).padding(.vertical, 11)
+    }
+}
+
+/// Tidewall's slider (its .rng): a thin track, the accent up to the value, a white knob with a hairline ring, so it shows
+/// on a white card (AppKit's knob all but vanished there, to critics). Continuous as you drag; rounded to its step.
+private struct FamilySlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let label: String
+    let valueText: String
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, k: CGFloat = 18
+            let x = CGFloat((value - range.lowerBound) / (range.upperBound - range.lowerBound)) * (w - k)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color(white: 0.47).opacity(enabled ? 0.25 : 0.15)).frame(height: 4).padding(.horizontal, k / 2)
+                Capsule().fill(enabled ? Look2.accentFill : Color(white: 0.55).opacity(0.45)).frame(width: max(0, x), height: 4).padding(.leading, k / 2)
+                Circle().fill(enabled ? Color.white : Look2.knobOff)
+                    .overlay(Circle().strokeBorder(Color.black.opacity(0.14), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.28), radius: 1.5, y: 1)
+                    .frame(width: k, height: k).offset(x: x)
+            }
+            .frame(height: 20)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { d in
+                guard enabled else { return }
+                let f = min(1, max(0, Double((d.location.x - k / 2) / (w - k))))
+                value = ((range.lowerBound + f * (range.upperBound - range.lowerBound)) / step).rounded() * step
+            })
+        }
+        .frame(height: 20)
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue(valueText)
+        .accessibilityAdjustableAction { dir in
+            let d = (range.upperBound - range.lowerBound) / 20
+            value = min(range.upperBound, max(range.lowerBound, value + (dir == .increment ? d : -d)))
+        }
     }
 }
 
@@ -706,7 +880,7 @@ private struct AboutPage: View {
     @ObservedObject var m: PanelModel
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageTitle(title: "About", sub: "A small Mac app that reads your MacBook’s hinge.")
+            Text("About").font(.system(size: 26, weight: .bold))
             HStack(alignment: .top, spacing: 26) {
                 Image(nsImage: NSApp.applicationIconImage ?? NSImage()).resizable().interpolation(.high).frame(width: 120, height: 120)
                 VStack(alignment: .leading, spacing: 14) {
@@ -714,32 +888,32 @@ private struct AboutPage: View {
                         Text("Lidfall").font(.system(size: 24, weight: .bold))
                         Text("Version \(m.version)").font(.system(size: 13)).foregroundStyle(.secondary)
                     }
-                    Text("Start to close the lid and your desktop goes with it. Open it again and everything is where it was. At rest it costs next to nothing and captures nothing, only listening to the lid. While the lid closes, most effects bend a picture of your screen, which never leaves this Mac.")
-                        .font(.system(size: 13.5)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460, alignment: .leading)
+                    Text("Lidfall reads your MacBook’s lid angle and moves your desktop with it as the lid closes. Most effects work on a picture of your screen, which is never saved or sent.")
+                        .font(.system(size: 13)).foregroundStyle(.primary.opacity(0.85)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 440, alignment: .leading)
                     HStack(spacing: 10) {
                         if m.update["state"] == "ready" {
                             Button("Restart to Update") { m.act("restartToUpdate") }.buttonStyle(.borderedProminent)
                         } else {
-                            Button("Check for Updates") { m.act("checkUpdate") }
+                            Button("Check for Updates") { m.act("checkUpdate") }.buttonStyle(SoftButton2())
                         }
                         if let t = m.update["text"], !t.isEmpty { Text(t).font(.system(size: 11.5)).foregroundStyle(.secondary) }
                     }
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Free software under the GNU GPL, version 3.")
                         Text("Inspired by Shivam Chopra’s Foldbook.")
-                        Text("Reading the lid sensor was first shown by Sam Henri Gold’s LidAngleSensor.")
+                        Text("Lid sensor reading first shown in Sam Henri Gold’s LidAngleSensor.")
                     }
                     .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460, alignment: .leading)
                     HStack(spacing: 10) {
-                        Button("Lidfall on GitHub") { NSWorkspace.shared.open(URL(string: "https://github.com/Keshav-Madhav/lidfall")!) }
-                        Button(m.tidewall != "none" || m.tidewallInstalled ? "Open in Tidewall" : "About Tidewall") { tidewallLink() }
+                        Button("Lidfall on GitHub") { NSWorkspace.shared.open(URL(string: "https://github.com/Keshav-Madhav/lidfall")!) }.buttonStyle(SoftButton2())
+                        Button(m.tidewall != "none" || m.tidewallInstalled ? "Open in Tidewall" : "Get Tidewall") { tidewallLink() }.buttonStyle(SoftButton2())
                     }
                     .padding(.top, 4)
                     Rectangle().fill(Look2.line).frame(height: 0.5).padding(.top, 6)
                     HStack {
                         Text("Quitting stops the effect until you open Lidfall again.").font(.system(size: 11.5)).foregroundStyle(.secondary)
                         Spacer()
-                        Button("Quit Lidfall", role: .destructive) { m.act("quit"); m.onClose() }
+                        Button("Quit Lidfall", role: .destructive) { m.act("quit"); m.onClose() }.buttonStyle(SoftButton2())
                     }
                 }
             }

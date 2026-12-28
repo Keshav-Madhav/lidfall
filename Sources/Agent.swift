@@ -550,6 +550,9 @@ final class Agent: NSObject, NSApplicationDelegate {
 
     /// Plays one fold on the built-in display with a pretend lid: down to 28° over a second, a moment there, and back.
     private func tryIt() {
+        // (a Mac with no lid sensor never arms, but Try It needs none: the fold machine is armed for this one play)
+        let armedForTry = fold.phase == .off && settings.enabled && !LidSensor.present() && trying == nil
+        if armedForTry { fold.arm(at: Agent.now) }
         guard fold.phase == .armed, trying == nil else { return log("[try] not now (\(fold.phase.rawValue))") }
         let top = max(fold.angle ?? 110, settings.startAngle + 8), t0 = Agent.now
         log("[try] plays from \(Int(top))°")
@@ -565,11 +568,13 @@ final class Agent: NSObject, NSApplicationDelegate {
             if t > 3.0 && self.fold.phase == .armed {
                 timer.invalidate()
                 self.trying = nil
+                if armedForTry { self.fold.disarm(at: Agent.now) }
                 self.log("[try] done")
             } else if t > 6 {                                       // (never hold the real lid off for long)
                 timer.invalidate()
                 self.trying = nil
                 self.fold.stop(at: Agent.now)
+                if armedForTry { self.fold.disarm(at: Agent.now) }
             }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -668,6 +673,7 @@ final class Agent: NSObject, NSApplicationDelegate {
     /// "Both icons". A test copy only says so.
     private func syncIcon() {
         let want = addon.mode == "both" || (!addon.governed && addon.mode != "tidewall" && settings.menuBarIcon)
+        item?.button?.appearsDisabled = !settings.enabled       // (dimmed while off: turning it off with the icon showing didn't)
         guard want != iconShown else { return }
         iconShown = want
         if Addon.isTestCopy && !UserDefaults.standard.bool(forKey: "testIcon") { return log("[icon] \(want ? "shown" : "hidden")") }

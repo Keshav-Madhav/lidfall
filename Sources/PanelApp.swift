@@ -34,6 +34,10 @@ final class PanelHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dn.addObserver(self, selector: #selector(state(_:)), name: Addon.Name.panelState, object: nil, suspensionBehavior: .deliverImmediately)
         dn.addObserver(self, selector: #selector(asked(_:)), name: Addon.Name.panelAction, object: nil, suspensionBehavior: .deliverImmediately)
         model.act("hello")
+        // back from System Settings (Screen Recording allowed, say): ask the agent for its state again
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.model.act("hello")
+        }
         if !offscreen, LidSensor.present() {
             let s = LidSensor(passive: true)                                  // (the agent sets its pace: fast while this is open)
             s.onReading = { [weak self] r in self?.model.lid(r) }
@@ -167,8 +171,9 @@ enum Thumbnails {
         b0.waitUntilCompleted()
         let desk = Check.pixels(pb)
         var out: [Effect: NSImage] = [:]
-        // each at the moment that shows its idea best (Dusk later: night has to have come down a way)
-        let at: [Effect: Double] = [.ghost: 0.38, .hinge: 0.42, .card: 0.45, .roll: 0.36, .fold: 0.4, .drain: 0.4, .dusk: 0.62]
+        // each at the moment that shows its idea best and least like the others (critics found Card, Hinge and Drain alike
+        // as tiles, Roll and Fold too, and Dusk a black square at 0.62)
+        let at: [Effect: Double] = [.ghost: 0.45, .hinge: 0.32, .card: 0.5, .roll: 0.42, .fold: 0.3, .drain: 0.4, .dusk: 0.42]
         for e in Effect.allCases {
             var v = Visual.settled(at[e] ?? progress)
             v.defocus *= 0.5                                         // (a tile is small: less blur reads as the same)
