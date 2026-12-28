@@ -197,7 +197,10 @@ fragment float4 roll(ARGS) {
     EXACT
     float2 uv = in.pos.xy / u.size;
     float p = u.progress, v = uv.y;
-    float R0 = 0.003, R = R0 + 0.012 * p * mix(0.6, 1.4, u.strength); // (slim: a fat tube read as a pipe, then as a grey toolbar)
+    // (slim at the default: a fat tube read as a pipe, then as a grey toolbar; fuller at a high Strength, where its curl reads
+    // at a glance)
+    float k = u.strength < 0.5 ? mix(0.6, 1.0, u.strength * 2) : mix(1.0, 2.2, u.strength * 2 - 1);
+    float R0 = 0.003, R = R0 + 0.012 * p * k;
     float vc = p * (1 + 2 * R0) - R0;                                 // where the roll touches the sheet
     float aa = 1.5 / u.size.y;                                        // a pixel and a half: the roll's edges, never stepped
     float3 col = 0;

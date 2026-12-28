@@ -48,8 +48,8 @@ extension Check {
                            provider: dp, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         }
         guard let desk = image(pixels(pb), opaque: true) else { throw Failure("no desktop image") }
-        /// Roll and Hinge in their tiles at the Strength they show best at, and Hinge with less blur (settings anyone can
-        /// choose): at the default, Roll's roll was a hairline at a tile's size and Hinge a dimming blur, to critics.
+        /// The tiles' settings (ones anyone can choose): Roll and Hinge at the Strength they show best at; at the default,
+        /// Roll's roll was a hairline at a tile's size and Hinge a dimming blur, to critics.
         var tileLooks: [Effect: Look] = [:]
         /// The screen at progress p of a fold from 90°, as the machine shows it once settled there.
         func screen(_ e: Effect, _ p: Double) -> [CGImage] {
@@ -132,7 +132,12 @@ extension Check {
             + "e:\"\(hero.map { String(names.firstIndex(of: $0.e) ?? 0) }.joined())\",a:[\(hero.map { String(Int($0.angle.rounded())) }.joined(separator: ","))]};\n"
         try js.write(toFile: out("hero-timeline.js"), atomically: true, encoding: .utf8)
 
-        tileLooks = [.roll: Look(strength: 1, softness: 0.65, shadow: 0.65), .hinge: Look(strength: 1, softness: 0.3, shadow: 0.65)]
+        // (the tiles a little less blurred than the default, Blur 45%: at a tile's size the default read as a soft video to
+        // critics; Hinge at 15%, so its swell and its arch of light read, not a fade)
+        tileLooks = Dictionary(uniqueKeysWithValues: Effect.allCases.map { ($0, Look(strength: 0.5, softness: 0.45, shadow: 0.65)) })
+        tileLooks[.roll] = Look(strength: 1, softness: 0.45, shadow: 0.65)
+        tileLooks[.card] = Look(strength: 0.5, softness: 0.3, shadow: 0.65)    // (its far edge read as mush mid-tilt)
+        tileLooks[.hinge] = Look(strength: 1, softness: 0.15, shadow: 0.65)
         // the tiles: each from your desktop to most of the way and back, starting at its most telling moment: every other
         // one on its way back, so two side by side are never at the same point (in step, both sat on the plain desktop
         // together a third of the time)
@@ -154,6 +159,7 @@ extension Check {
             try Desktop.write(poster.makeImage()!, to: out("\(name).jpg"), jpeg: 0.86)
             try encode(tileL, name, a.map { (e, $0) }, crf: (22, 26))
         }
+        tileLooks = [:]                                               // (the rest as Lidfall comes)
 
         // the page's link picture: the frame whole on the site's sky, 1200 × 630
         if let c = CGContext(data: nil, width: 1200, height: 630, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),

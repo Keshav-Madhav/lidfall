@@ -64,8 +64,8 @@
           </video>
         </div>
         <figcaption class="readout" aria-hidden="true">
-          <svg class="gauge" viewBox="0 0 72 52" width="64" height="46"><path class="deck" d="M24 48H68"/><path class="start" d="M24 48V6"/><path id="lid" class="lid" d="M24 48H68" transform="rotate(-66 24 48)"/></svg>
-          <b id="fx">Fold</b><span>lid at <i id="deg">66°</i></span>
+          <svg class="gauge" viewBox="0 0 120 80" width="120" height="80"><path id="wedge" class="wedge" d="M36 70H80A44 44 0 0 0 53.9 29.8Z"/><path class="start" d="M36 70V4"/><path class="deck" d="M36 70H112"/><path id="lid" class="lid" d="M36 70H106" transform="rotate(-66 36 70)"/></svg>
+          <span class="say"><b id="fx">Fold</b><span>lid at <i id="deg">66°</i></span></span>
         </figcaption>
       </figure>
     </div>
@@ -78,7 +78,7 @@
       <li class="feature"><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/card.jpg" loading="lazy" alt="Card: the desktop tipping back from the hinge as the lid closes"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/card-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/card.mp4" type="video/mp4"></video></div><div class="say"><p><b>Card, the default</b>Tips back, away from you, pivoting on the hinge.</p><p class="rules">Whichever you choose, hold the lid still at any angle and your desktop comes back. Nothing happens until the lid passes 90° (you can change the angle), a nudge does nothing, and Esc stops an effect at once.</p></div></li>
       <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/ghost.jpg" loading="lazy" alt="Ghost: the desktop sinking away as a pale, see-through ghost of itself"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/ghost-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/ghost.mp4" type="video/mp4"></video></div><p><b>Ghost</b>Shrinks away, pale and see-through.</p></li>
       <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/hinge.jpg" loading="lazy" alt="Hinge: the desktop swelling from the hinge as the dark closes in"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/hinge-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/hinge.mp4" type="video/mp4"></video></div><p><b>Hinge</b>Swells toward you from the hinge as the dark closes in.</p></li>
-      <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/roll.jpg" loading="lazy" alt="Roll: the desktop rolling up from the top like a poster"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/roll-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/roll.mp4" type="video/mp4"></video></div><p><b>Roll</b>Rolls up from the top like a poster, leaving the dark behind it.</p></li>
+      <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/roll.jpg" loading="lazy" alt="Roll: the desktop rolling up from the top like a poster"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/roll-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/roll.mp4" type="video/mp4"></video></div><p><b>Roll</b>Rolls up like a poster, from the top down, leaving the dark behind it.</p></li>
       <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/fold.jpg" loading="lazy" alt="Fold: the desktop creasing into panels like a map"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/fold-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/fold.mp4" type="video/mp4"></video></div><p><b>Fold</b>Creases into panels, like a map.</p></li>
       <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/drain.jpg" loading="lazy" alt="Drain: the desktop draining away from the top down, like water"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/drain-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/drain.mp4" type="video/mp4"></video></div><p><b>Drain</b>Drains away from the top down, like water.</p></li>
       <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/dusk.jpg" loading="lazy" alt="Dusk: night coming down from the top of the screen"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/dusk-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/dusk.mp4" type="video/mp4"></video></div><p><b>Dusk</b>Night falls from the top, with a soft light along the bottom.</p></li>
@@ -149,13 +149,15 @@
   const io = new IntersectionObserver(es => es.forEach(e => { e.isIntersecting ? shown.add(e.target) : shown.delete(e.target); sync(e.target); }), { rootMargin: "120px 0px" });
   document.querySelectorAll("video.screen").forEach(v => { v.addEventListener("playing", () => v.classList.add("on"), { once: true }); io.observe(v); });
   still.addEventListener("change", () => document.querySelectorAll("video.screen").forEach(sync));
-  const h = window.lidfallHero, v = document.querySelector(".device-hero video"), fx = document.getElementById("fx"), deg = document.getElementById("deg"), lid = document.getElementById("lid");
+  const h = window.lidfallHero, v = document.querySelector(".device-hero video"), fx = document.getElementById("fx"), deg = document.getElementById("deg"), lid = document.getElementById("lid"), wedge = document.getElementById("wedge");
   if (!h || !v) return;
   let last = -1;
   const tick = () => {
     const i = Math.floor(v.currentTime * h.fps) % h.a.length;
     if (i !== last && v.classList.contains("on")) {
-      last = i; fx.textContent = h.names[+h.e[i]]; deg.textContent = h.a[i] + "°"; lid.setAttribute("transform", `rotate(${-h.a[i]} 24 48)`);
+      last = i; const a = h.a[i], r = a * Math.PI / 180;
+      fx.textContent = h.names[+h.e[i]]; deg.textContent = a + "°"; lid.setAttribute("transform", `rotate(${-a} 36 70)`);
+      wedge.setAttribute("d", `M36 70H80A44 44 0 0 0 ${(36 + 44 * Math.cos(r)).toFixed(1)} ${(70 - 44 * Math.sin(r)).toFixed(1)}Z`);
     }
     v.requestVideoFrameCallback ? v.requestVideoFrameCallback(tick) : requestAnimationFrame(tick);
   };

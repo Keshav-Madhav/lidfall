@@ -14,7 +14,7 @@ enum Effect: String, CaseIterable, Identifiable {
         case .ghost: return "Your desktop shrinks away, pale and see-through."
         case .hinge: return "Your desktop swells toward you from the hinge as the dark closes in."
         case .card: return "Your desktop tips back from the hinge like a card."
-        case .roll: return "Your desktop rolls up from the top like a poster, leaving the dark behind it."
+        case .roll: return "Your desktop rolls up like a poster, from the top down, leaving the dark behind it."
         case .fold: return "Your desktop creases into panels, like a map."
         case .drain: return "Your desktop drains away from the top down, like water."
         case .dusk: return "Night falls from the top, with a soft light along the bottom."

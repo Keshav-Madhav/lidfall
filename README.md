@@ -44,7 +44,7 @@ Lidfall keeps itself up to date.
 | **Card** (the default) | Tips back, away from you, pivoting on the hinge |
 | Ghost | Shrinks away, pale and see-through |
 | Hinge | Swells toward you from the hinge as the dark closes in |
-| Roll | Rolls up from the top like a poster, leaving the dark behind it |
+| Roll | Rolls up like a poster, from the top down, leaving the dark behind it |
 | Fold | Creases into panels, like a map |
 | Drain | Drains away from the top down, like water |
 | Dusk | Night falls from the top, with a soft light along the bottom |
