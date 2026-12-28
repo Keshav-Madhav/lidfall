@@ -19,7 +19,7 @@ final class MacBookModel {
         static let width = 312.6, depth = 221.2
         static let baseT = 11.3, lidT = 3.9, gap = 0.3, foot = 1.5, footDia = 20.0
         static let cornerA = 11.0, cornerN = 2.35
-        static let topR = 0.6, bottomR = 2.6
+        static let topR = 0.8, bottomR = 2.6
         static var deckY: Double { foot + baseT }
         static var front: Double { depth / 2 }
         static var back: Double { -depth / 2 }
@@ -27,7 +27,7 @@ final class MacBookModel {
         static let lidLen = 217.6, lidFrontR = 0.6, lidBackR = 1.3, rim = 1.9
         static let screenW = 301.6, screenH = 195.9, bezelTop = 5.6, glassBelow = 3.4
         static let screenCornerA = 4.2, screenCornerN = 2.3
-        static let notchW = 36.9, notchH = 6.4, notchCornerA = 2.7, notchFillet = 0.45, lensBelow = 1.6
+        static let notchW = 36.9, notchH = 6.4, notchCornerA = 2.7, notchFillet = 0.8, lensBelow = 1.6
         // the hinge: shut, the lid lies 0.3 mm over the deck with its top edge flush with the front
         static let hingeZ = -108.2
         static var hingeY: Double { deckY - 1.6 }
@@ -62,7 +62,7 @@ final class MacBookModel {
     let floorGlow = SCNNode()
     private func lightKeys() {
         let b = backlight * min(1, max(0, (angle - 6) / 16))       // (off as the lid comes down, as a real one goes dark)
-        keyTop.emission.intensity = CGFloat(0.66 * b)
+        keyTop.emission.intensity = CGFloat(0.56 * b)
         wellFloor.emission.intensity = CGFloat(0.2 * b)
         keySide.emission.intensity = CGFloat(0.12 * b)
     }
@@ -147,7 +147,7 @@ final class MacBookModel {
     private func build() {
         let root = scene.rootNode
         scene.lightingEnvironment.contents = MacBookModel.environment()
-        scene.lightingEnvironment.intensity = 1.7
+        scene.lightingEnvironment.intensity = 1.45
         // materials
         let aluRough = 0.3
         let alu = MacBookModel.pbr(0.106, 0.111, 0.13, metal: 0.75, rough: aluRough)
@@ -159,7 +159,7 @@ final class MacBookModel {
         MacBookModel.crisp(keyTop.diffuse); MacBookModel.crisp(keyTop.emission)
         wellFloor.emission.contents = MacBookModel.pot(MacBookModel.backlightSpill())
         MacBookModel.crisp(wellFloor.emission)
-        let pad = MacBookModel.pbr(0.1, 0.105, 0.124, metal: 0.75, rough: 0.22)       // (glass: the deck's tone, glossier)
+        let pad = MacBookModel.pbr(0.1, 0.105, 0.124, metal: 0.75, rough: 0.27)       // (glass: the deck's tone, glossier)
         let rubber = MacBookModel.pbr(0.025, 0.025, 0.027, metal: 0, rough: 0.95)
         let grille = MacBookModel.pbr(1, 1, 1, metal: 0.75, rough: aluRough)     // (the deck's own finish round the holes)
         let gt = MacBookModel.grilleTextures()
@@ -185,7 +185,7 @@ final class MacBookModel {
         base.addChildNode(node(kb.sides, keySide))
         base.addChildNode(node(kb.tops, keyTop))
         // Touch ID: a glossy black button in a satin ring, unlit
-        let touchTop = MacBookModel.pbr(1, 1, 1, metal: 1.0, rough: 0.35)        // (black glass in a thin metal ring, no backlight)
+        let touchTop = MacBookModel.pbr(1, 1, 1, metal: 1.0, rough: 0.45)        // (black glass in a thin metal ring, no backlight)
         touchTop.diffuse.contents = MacBookModel.touchRing()
         base.addChildNode(node(kb.touchSides, keySide))
         base.addChildNode(node(kb.touchTop, touchTop))
@@ -246,7 +246,7 @@ final class MacBookModel {
         let sx = Dim.screenW / 2, sTop = Dim.lidLen - Dim.bezelTop, sBottom = sTop - Dim.screenH
         body.addChildNode(node(MacBookModel.quad([SIMD3(-sx, sBottom, 0.05), SIMD3(sx, sBottom, 0.05), SIMD3(sx, sTop, 0.05), SIMD3(-sx, sTop, 0.05)], n: SIMD3(0, 0, 1)), screen))
         // the camera in the notch
-        let lensRing = SCNMaterial(); lensRing.lightingModel = .constant; lensRing.diffuse.contents = NSColor(srgbRed: 0.13, green: 0.13, blue: 0.15, alpha: 1)
+        let lensRing = SCNMaterial(); lensRing.lightingModel = .constant; lensRing.diffuse.contents = NSColor(srgbRed: 0.075, green: 0.075, blue: 0.09, alpha: 1)
         let lens = SCNMaterial(); lens.lightingModel = .constant; lens.diffuse.contents = NSColor(srgbRed: 0.05, green: 0.055, blue: 0.13, alpha: 1)
         body.addChildNode(node(MacBookModel.disc(c: SIMD3(0, sTop - Dim.lensBelow, 0.07), r: 0.55), lensRing))
         body.addChildNode(node(MacBookModel.disc(c: SIMD3(0, sTop - Dim.lensBelow, 0.08), r: 0.42), lens))
@@ -257,8 +257,8 @@ final class MacBookModel {
         sheen.lightingModel = .constant
         sheen.diffuse.contents = NSColor.black
         sheen.reflective.contents = MacBookModel.glassEnvironment()
-        sheen.reflective.intensity = 0.62
-        sheen.fresnelExponent = 1.6
+        sheen.reflective.intensity = 0.36
+        sheen.fresnelExponent = 0.5
         sheen.blendMode = .add
         sheen.writesToDepthBuffer = false
         let sheenNode = node(MacBookModel.fan(glassRing, z: 0.1, uv: false), sheen)
@@ -314,7 +314,7 @@ final class MacBookModel {
         box.type = .area
         box.areaType = .rectangle
         box.areaExtents = simd_float3(380, 150, 1)
-        box.intensity = 6500
+        box.intensity = 8500
         box.color = NSColor(srgbRed: 0.95, green: 0.96, blue: 1, alpha: 1)
         box.drawsArea = false
         boxLight.light = box
@@ -524,7 +524,7 @@ final class MacBookModel {
             func rr(_ r: CGRect, _ q: Double) -> CGPath { CGPath(roundedRect: r, cornerWidth: min(q, r.width / 2), cornerHeight: min(q, r.height / 2), transform: nil) }
             // the chamfer: a thin bright ring, brighter along the top (lit from above)
             let ring = open.insetBy(dx: -0.28, dy: -0.28)
-            let g = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.1, green: 0.1, blue: 0.11, alpha: 1), CGColor(srgbRed: 0.34, green: 0.34, blue: 0.35, alpha: 1)] as CFArray, locations: [0, 1])!
+            let g = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.1, green: 0.1, blue: 0.11, alpha: 1), CGColor(srgbRed: 0.19, green: 0.19, blue: 0.2, alpha: 1)] as CFArray, locations: [0.3, 1])!
             c.saveGState(); c.addPath(rr(ring, rad + 0.28)); c.clip()
             c.drawLinearGradient(g, start: CGPoint(x: 0, y: ring.minY), end: CGPoint(x: 0, y: ring.maxY), options: [])
             c.restoreGState()
@@ -714,7 +714,7 @@ final class MacBookModel {
         let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         c.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
         c.setFillColor(CGColor(srgbRed: 0.012, green: 0.012, blue: 0.014, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
-        c.setStrokeColor(CGColor(srgbRed: 0.32, green: 0.32, blue: 0.33, alpha: 1)); c.setLineWidth(4)
+        c.setStrokeColor(CGColor(srgbRed: 0.15, green: 0.15, blue: 0.16, alpha: 1)); c.setLineWidth(12)
         c.addPath(CGPath(roundedRect: CGRect(x: 14, y: 14, width: W - 28, height: H - 28), cornerWidth: 30, cornerHeight: 30, transform: nil)); c.strokePath()
         return c.makeImage()!
     }
@@ -881,7 +881,7 @@ final class MacBookModel {
                 var x = 0.9 + (row % 2 == 0 ? 0 : pitch / 2)
                 while x < Dim.grilleW - 0.85 {
                     // (soft-edged holes: less fine detail to beat against the pixels)
-                    let g = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: hole, green: hole, blue: hole, alpha: 1), CGColor(srgbRed: hole, green: hole, blue: hole, alpha: 0)] as CFArray, locations: [0.55, 1])!
+                    let g = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: hole, green: hole, blue: hole, alpha: 0.85), CGColor(srgbRed: hole, green: hole, blue: hole, alpha: 0)] as CFArray, locations: [0.25, 1])!
                     c.drawRadialGradient(g, startCenter: CGPoint(x: x * s, y: y * s), startRadius: 0, endCenter: CGPoint(x: x * s, y: y * s), endRadius: r * s * 1.25, options: [])
                     x += pitch
                 }
@@ -930,7 +930,7 @@ final class MacBookModel {
             c.addPath(CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil)); c.fillPath()
         }
         // a wide soft falloff, then a tight dark core right at the edge (the 1.5 mm gap under the base)
-        for i in 0..<30 { let t = Double(i) / 29; layer(2 + 34 * (1 - t), 0.028) }
+        for i in 0..<30 { let t = Double(i) / 29; layer(2 + 40 * (1 - t), 0.038) }
         for i in 0..<14 { let t = Double(i) / 13; layer(-4 + 5.5 * (1 - t), 0.11) }
         return c.makeImage()!
     }
@@ -991,13 +991,13 @@ final class MacBookModel {
                 var c: SIMD3<Double>
                 if d.y >= 0 { let t = pow(1 - d.y, 3); c = SIMD3(0.010, 0.011, 0.015) + SIMD3(0.022, 0.024, 0.032) * t }
                 else { let t = pow(1 + d.y, 4); c = SIMD3(0.008, 0.008, 0.010) + SIMD3(0.05, 0.052, 0.06) * t
-                       c += SIMD3(0.34, 0.34, 0.36) * exp(-pow((d.y + 0.12) / 0.11, 2)) }   // (a pale table edge: the sides' soft gradient)
+                       c += SIMD3(0.3, 0.3, 0.32) * exp(-pow((d.y + 0.3) / 0.18, 2)) }   // (a pale table edge: the sides' soft gradient)
                 // a pale card on the table in front, lighting the front and the sides from below
                 c += SIMD3(0.2, 0.2, 0.21) * box(d, center: SIMD3(-0.2, -0.35, 0.9), halfW: 1.1, halfH: 0.32, soft: 0.4)
                 // overhead soft box: the top edges' highlight
                 c += SIMD3(0.85, 0.85, 0.88) * box(d, center: SIMD3(-0.15, 1, 0.25), halfW: 0.75, halfH: 0.6, soft: 0.45)
                 // a soft box high on the right: the scoop's curved face and the front edge's rounding catch it
-                c += SIMD3(0.5, 0.5, 0.52) * box(d, center: SIMD3(0.5, 0.85, 0.05), halfW: 0.32, halfH: 0.26, soft: 0.25)
+                c += SIMD3(0.75, 0.75, 0.78) * box(d, center: SIMD3(0.5, 0.85, 0.05), halfW: 0.42, halfH: 0.3, soft: 0.25)
                 // a broad soft light behind the camera, low: what faces you (the scoop, the lip) catches a little light
                 c += SIMD3(0.3, 0.3, 0.32) * box(d, center: SIMD3(-0.52, 0.38, 0.77), halfW: 0.4, halfH: 0.25, soft: 0.3)
                 // long strip behind on the right, low: the deck's sheen and the edges
