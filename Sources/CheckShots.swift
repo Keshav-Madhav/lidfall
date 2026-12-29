@@ -32,6 +32,9 @@ extension Check {
         Shot(name: "nosensor", note: "A Mac without a lid sensor", angle: 60) { $0.sensor = false; $0.angle = nil },
         Shot(name: "tidewall", note: "Opened from Tidewall's menu the first time: the one-time note", angle: 84) { $0.tidewall = "tidewall"; $0.governed = true; $0.governedNoteSeen = false },
         Shot(name: "reducemotion", note: "Card chosen with Reduce Motion on: Dusk plays instead", angle: 58) { $0.reduceMotion = true },
+        Shot(name: "lidhigh", note: "The demo's lid at its highest, 112°: no dashed lid (it's above where the effect starts)", angle: 112) { _ in },
+        Shot(name: "startlate", note: "The effect set to start at 130°, the lid at 100°: the dashed lid behind it, leaning back", angle: 100) { $0.startAngle = 130 },
+        Shot(name: "startearly", note: "The effect set to start at 50°, the lid at 30°", angle: 30) { $0.startAngle = 50 },
         Shot(name: "settings", note: "Settings page, alone (no Tidewall): menu bar icon and login rows (the page scrolls: pictured whole)", height: 1100) { $0.page = .settings; $0.login = true },
         Shot(name: "settings-still", note: "Settings with Still frame, Clear when the lid stops off, 60 Hz (pictured whole)", height: 1100) { $0.page = .settings; $0.login = false; $0.capture = .still; $0.clearWhenStill = false; $0.smoothness = "60" },
         Shot(name: "settings-tidewall", note: "Settings when Tidewall starts Lidfall (its controls in Tidewall's menu; pictured whole)", height: 1100) { $0.page = .settings; $0.tidewall = "tidewall"; $0.governed = true },
@@ -119,23 +122,27 @@ extension Check {
         try html.write(toFile: (dir as NSString).appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
     }
 
-    /// The picture Tidewall's catalogue shows before Lidfall is installed (Resources/Preview.jpg): the settings window's
-    /// MacBook, front on, its lid part way down and Card playing on its screen over the made-up desktop, at blue hour.
-    /// `-previewScale 2`: twice the size; `-previewEffect`, `-previewAngle`: another moment.
+    /// The picture Tidewall's catalogue shows before Lidfall is installed (Resources/Preview.jpg): the 3D MacBook from
+    /// the front left, its lid part way down and Card playing on its screen over the made-up desktop, at blue hour. Drawn
+    /// at twice the size and scaled down. `-previewScale 2`: twice the size; `-previewEffect`, `-previewAngle`,
+    /// `-previewStart`: another moment.
     static func preview(_ args: [String]) throws {
         guard let out = args.first else { throw Failure("preview <out.jpg>") }
         _ = NSApplication.shared
-        let scale = CGFloat(max(1, min(2, UserDefaults.standard.integer(forKey: "previewScale"))))
-        let effect = Effect(rawValue: UserDefaults.standard.string(forKey: "previewEffect") ?? "") ?? .card
-        let angle = UserDefaults.standard.object(forKey: "previewAngle") == nil ? 66 : UserDefaults.standard.double(forKey: "previewAngle")
-        let size = CGSize(width: 1200 * scale, height: 750 * scale)
+        let d = UserDefaults.standard
+        let scale = CGFloat(max(1, min(2, d.integer(forKey: "previewScale"))))
+        let effect = Effect(rawValue: d.string(forKey: "previewEffect") ?? "") ?? .card
+        let angle = d.object(forKey: "previewAngle") == nil ? 72 : d.double(forKey: "previewAngle")
+        let start = d.object(forKey: "previewStart") == nil ? 122 : d.double(forKey: "previewStart")
+        let size = CGSize(width: 1200 * scale, height: 750 * scale), big = CGSize(width: size.width * 2, height: size.height * 2)
         let r = try Renderer()
-        // the whole MacBook, as large as the picture allows with room round it (in points of the window's 520-point stage)
-        let margins = Scene.Margins(top: 14, bottom: 22, side: 30)
-        let (dw, dh) = Scene.screenPixels(size, margins)
+        // the whole MacBook at this angle, as large as the picture allows with room round it
+        let v = MacBookModel.view(size: big, margin: 0.07, marginY: 0.09, maxAngle: angle)
+        let (dw, dh) = Scene.screenPixels(v, reach: angle)
         guard let desk = Desktop.make(width: dw, height: dh) else { throw Failure("no desktop") }
-        let scene = try Scene(renderer: r, size: size, desktop: desk, margins: margins)
-        guard let mac = scene.image(angle: angle, effect: effect, start: 90, guide: false) else { throw Failure("nothing drawn") }
+        let scene = try Scene(renderer: r, size: big, desktop: desk, detail: 1, view: v)
+        guard let drawn = scene.image(angle: angle, effect: effect, start: start) else { throw Failure("nothing drawn") }
+        let mac = downscale(drawn, Int(size.width), Int(size.height))
         guard let c = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw Failure("no context") }
         // blue hour: the site's sky, deep at the top, a glow low behind the MacBook
@@ -154,7 +161,7 @@ extension Check {
             bytes = (try? FileManager.default.attributesOfItem(atPath: out)[.size] as? Int) ?? 0
             quality -= 0.06
         } while bytes >= 290_000 * Int(scale * scale) && quality > 0.4
-        print("drew \(out): \(Int(size.width))×\(Int(size.height)), \(bytes / 1000) KB, \(effect.rawValue) at \(Int(angle))°")
+        print("drew \(out): \(Int(size.width))×\(Int(size.height)), \(bytes / 1000) KB, \(effect.rawValue) at \(Int(angle))°, starting at \(Int(start))°")
     }
 }
 

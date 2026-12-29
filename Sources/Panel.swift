@@ -149,6 +149,10 @@ enum Look2 {
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.125, green: 0.129, blue: 0.145, alpha: 1) : NSColor(srgbRed: 0.918, green: 0.925, blue: 0.945, alpha: 1)
     })
     static let line = Color.primary.opacity(0.09)
+    /// The light on the preview's table under its MacBook: a faint lift in the dark, nothing in the light.
+    static let pool = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.13) : NSColor(white: 1, alpha: 0)
+    })
     /// A disabled slider's knob: solid, a step down from white in both modes.
     static let knobOff = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.55, alpha: 1) : NSColor(white: 0.93, alpha: 1)
@@ -410,7 +414,7 @@ private struct SoftButton2: ButtonStyle {
     }
 }
 
-/// The preview: a MacBook, front on, whose lid closes as its screen plays the effect. Its one angle readout says whose angle it is:
+/// The preview: the 3D MacBook, from the front left, whose lid closes as its screen plays the effect. Its one angle readout says whose angle it is:
 /// the demo's, or your lid's while it follows it.
 private struct Stage: View {
     @ObservedObject var m: PanelModel
@@ -420,18 +424,29 @@ private struct Stage: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             LinearGradient(colors: [Look2.card, Look2.stage], startPoint: .top, endPoint: .bottom)
+            // a soft light on the table under the MacBook, so its dark lid keeps its outline on the dark card (a near-black
+            // lid nearly vanished into it at low angles, to critics)
+            EllipticalGradient(colors: [Look2.pool, Look2.pool.opacity(0)], center: UnitPoint(x: 0.56, y: 0.62), startRadiusFraction: 0, endRadiusFraction: 0.55)
+                .allowsHitTesting(false)
+            // where the effect starts: a dashed lid, drawn under the MacBook, so where it's behind the lid the lid covers it;
+            // in front of the lid (above the start) the part across the screen is drawn again, faintly, over it. Within a few
+            // degrees of the lid the lid itself shows it. (It vanished above the start, then, drawn over the lid either
+            // way, read as clutter across the screen, to critics.)
+            let shownAt = Double(m.pretend ? Int(m.stillAngle) : driver.shownAngle), front = shownAt > m.startAngle
+            let near = abs(shownAt - m.startAngle) < 6
+            let g = Scene.guide(start: m.startAngle)
+            let dashes = Path { p in p.addLines(g.outline); p.closeSubpath() }
+                .stroke(Look2.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [5, 5]))
+            if !near { dashes.allowsHitTesting(false) }
             MacBookView(driver: driver, still: m.still).frame(width: Scene.pointSize.width, height: Scene.pointSize.height)
-                .overlay(Look2.stage.opacity(m.enabled ? 0 : 0.45).allowsHitTesting(false))   // (off, the drawing steps back: playing on, it read as broken; a veil, as opacity on the GPU view could stall its close)
                 .accessibilityLabel("Preview of \(m.shown.rawValue): a MacBook closing its lid. Drag it up or down to move the lid.")
-            // the dashed lid's label, at its top corner, as the camera puts it
-            let at = Scene.startLabel(start: m.startAngle)
-            if Double(m.pretend ? Int(m.stillAngle) : driver.shownAngle) < m.startAngle - 5 {   // (with the dashed lid, which shows from the same angle)
-            Text("Effect starts at \(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            dashes.opacity(near || !front ? 0 : 0.16).allowsHitTesting(false)
+            // its label, above the dashed lid's top edge and the real lid's, whichever is higher there (over the lid's edge
+            // it was grey on black, to critics)
+            let at = Scene.labelSpot(start: m.startAngle, lid: shownAt)
+            Text("Effect starts at \(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look2.accent)   // (the dashes' colour: in grey it read as the lid's own label, to critics)
                 .fixedSize().frame(width: 140, alignment: .leading)
-                .position(x: (at.x + 74).rounded(), y: (at.y - 22).rounded())   // (just above the dashed lid's top corner, inside the card: the lid is always
-                                                                                 // below it; on whole points, so it's sharp at 1x)
-                .transition(.opacity)
-            }
+                .position(x: (at.x + 70).rounded(), y: at.y.rounded())     // (on whole points, so it's sharp at 1x)
             VStack(alignment: .leading) {
                 HStack(alignment: .top) {
                     Spacer()
@@ -452,8 +467,7 @@ private struct Stage: View {
                         Label(foot.text, systemImage: foot.icon).font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(foot.tint ?? .primary)
                             .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Capsule().fill(Look2.card.opacity(0.92)))
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                            .background(Capsule().fill(Look2.card.opacity(0.94)).shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5))   // (no hairline stroke: it left stray lines at the ends, to critics)
                             .transition(.opacity)
                     }
                     Spacer()
@@ -463,6 +477,9 @@ private struct Stage: View {
             .allowsHitTesting(false)
         }
         .frame(width: Scene.pointSize.width, height: Scene.pointSize.height)
+        // off, the whole card steps back evenly, toward the page (a veil over the drawing alone turned the black MacBook
+        // into see-through grey in light mode, to critics)
+        .overlay(Look2.card.opacity(m.enabled ? 0 : 0.45).allowsHitTesting(false))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { over = h } }
@@ -517,7 +534,7 @@ private struct EffectCard: View {
             Spacer(minLength: 18)
             let can = m.enabled && !m.standIn
             if can { Button("Try It") { m.act("try") }.buttonStyle(.borderedProminent).controlSize(.regular).padding(.bottom, 6) }
-            Text(can ? "Plays once. Esc stops it." : !m.enabled ? "Turn Lidfall on to try it." : m.reduceMotion ? "Try It plays when Reduce Motion is off." : "Try It plays once you allow Screen Recording.")
+            Text(can ? "Plays once. Esc stops it." : !m.enabled ? "Turn Lidfall on to try it." : m.reduceMotion ? "Try It plays with Reduce Motion off." : "Try It plays once you allow Screen Recording.")
                 .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(18)
@@ -568,6 +585,7 @@ private struct Tiles: View {
         HStack(spacing: 10) {
             ForEach(Effect.allCases) { e in Tile(m: m, e: e).frame(width: Tiles.width) }
         }
+        .opacity(m.enabled ? 1 : 0.6)                                   // (off: the tiles step back with the card above them)
     }
 }
 

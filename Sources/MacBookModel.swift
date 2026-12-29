@@ -67,7 +67,13 @@ final class MacBookModel {
         keySide.emission.intensity = CGFloat(0.12 * b)
     }
 
-    init(background: Any? = nil) {
+    /// How fine the textures are: 1 for the offline pictures (the site, stills 2400 px wide), less for the settings
+    /// window, whose MacBook is about 400 points wide. The window's look is the same (its textures are read at smaller
+    /// mipmap levels anyway); its process stays small and the scene is made faster.
+    let detail: Double
+
+    init(background: Any? = nil, detail: Double = 1) {
+        self.detail = detail
         screen = SCNMaterial()
         build()
         lightKeys()
@@ -95,6 +101,38 @@ final class MacBookModel {
     /// `margin` (a fraction of the picture) clear all round, and returns where the MacBook's parts fall.
     func frame(size: CGSize, azimuth: Double = 34, elevation: Double = 22, distance: Double = 1150, margin: Double = 0.06, marginY: Double? = nil,
                maxAngle: Double = 130, focus: SIMD3<Double>? = nil, zoom: Double = 1) {
+        place(MacBookModel.view(size: size, azimuth: azimuth, elevation: elevation, distance: distance, margin: margin, marginY: marginY,
+                                maxAngle: maxAngle, focus: focus, zoom: zoom))
+    }
+
+    /// Puts the camera where `v` says.
+    func place(_ v: View) {
+        let cam = cameraNode.camera ?? SCNCamera()
+        cam.fieldOfView = CGFloat(v.fov)
+        cam.projectionDirection = .vertical
+        cam.zNear = 200
+        cam.zFar = 4000
+        cam.wantsHDR = false
+        cameraNode.camera = cam
+        cameraNode.simdPosition = SIMD3<Float>(v.eye)
+        cameraNode.simdLook(at: SIMD3<Float>(v.target), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
+        if cameraNode.parent == nil { scene.rootNode.addChildNode(cameraNode) }
+    }
+
+    /// A camera: where it is, what it looks at, its vertical field of view (degrees), and the picture's size (pixels).
+    struct View {
+        var eye: SIMD3<Double>, target: SIMD3<Double>, fov: Double, size: CGSize
+        /// Where a point of the scene falls on the picture, in pixels from its top left (as SceneKit draws it).
+        func project(_ p: SIMD3<Double>) -> CGPoint {
+            let f = simd_normalize(target - eye), r = simd_normalize(simd_cross(f, SIMD3(0, 1, 0))), u = simd_cross(r, f)
+            let d = p - eye, z = simd_dot(d, f), k = Double(size.height) / 2 / tan(fov * .pi / 360)
+            return CGPoint(x: Double(size.width) / 2 + simd_dot(d, r) / z * k, y: Double(size.height) / 2 - simd_dot(d, u) / z * k)
+        }
+    }
+
+    /// The three-quarter view (see `frame`), worked out without a scene.
+    static func view(size: CGSize, azimuth: Double = 34, elevation: Double = 22, distance: Double = 1150, margin: Double = 0.06, marginY: Double? = nil,
+                     maxAngle: Double = 130, focus: SIMD3<Double>? = nil, zoom: Double = 1) -> View {
         let az = azimuth * .pi / 180, el = elevation * .pi / 180
         let dir = SIMD3(-sin(az) * cos(el), sin(el), cos(az) * cos(el))
         var target = focus ?? SIMD3(0, 40, -10)
@@ -115,16 +153,15 @@ final class MacBookModel {
             fov = 2 * atan(need) * 180 / .pi
         }
         if focus != nil { fov = 2 * atan(tan(15 * .pi / 180) / zoom) * 180 / .pi }
-        let cam = cameraNode.camera ?? SCNCamera()
-        cam.fieldOfView = CGFloat(fov)
-        cam.projectionDirection = .vertical
-        cam.zNear = 200
-        cam.zFar = 4000
-        cam.wantsHDR = false
-        cameraNode.camera = cam
-        cameraNode.simdPosition = SIMD3<Float>(eye)
-        cameraNode.simdLook(at: SIMD3<Float>(target), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
-        if cameraNode.parent == nil { scene.rootNode.addChildNode(cameraNode) }
+        return View(eye: eye, target: target, fov: fov, size: size)
+    }
+
+    /// A point on the lid's face (x across from its middle, y up from its bottom end; z out of the glass) with the lid at
+    /// `angle`, in the scene, without moving the lid.
+    static func lidPoint(_ x: Double, _ y: Double, _ z: Double = 0, angle: Double) -> SIMD3<Double> {
+        let t = angle * .pi / 180
+        let L = SIMD3(0, sin(t), cos(t)), N = SIMD3(0, -cos(t), sin(t)), axis = SIMD3(0, Dim.hingeY, Dim.hingeZ)
+        return axis + SIMD3(x, 0, 0) + L * (Dim.lidL0 + y) + N * (z - Dim.lidT0)
     }
 
     /// Every point the MacBook reaches: its base and feet, and its lid's outline (front and back faces) from shut to `maxAngle`.
@@ -146,25 +183,29 @@ final class MacBookModel {
 
     private func build() {
         let root = scene.rootNode
-        scene.lightingEnvironment.contents = MacBookModel.environment()
+        let fine = detail >= 1
+        scene.lightingEnvironment.contents = MacBookModel.environment(width: fine ? 2048 : 1024)
         scene.lightingEnvironment.intensity = 1.45
         // materials
         let aluRough = 0.3
         let alu = MacBookModel.pbr(0.106, 0.111, 0.13, metal: 0.75, rough: aluRough)
+        // (the window's edges a little less glossy: their roundings are a pixel or two across there, and a sharp highlight
+        // on them broke into dots, to critics)
+        let edge = fine ? alu : MacBookModel.pbr(0.106, 0.111, 0.13, metal: 0.75, rough: 0.5)
         let aluInner = MacBookModel.pbr(0.13, 0.132, 0.138, metal: 0.6, rough: 0.42)
         let black = MacBookModel.pbr(0.012, 0.012, 0.014, metal: 0, rough: 0.85)
         keySide.emission.contents = MacBookModel.skirtGlow()        // (the backlight at each key's foot)
-        keyTop.diffuse.contents = MacBookModel.pot(MacBookModel.legends(glow: false))
-        keyTop.emission.contents = MacBookModel.pot(MacBookModel.legends(glow: true))
+        keyTop.diffuse.contents = tex(MacBookModel.pot(MacBookModel.legends(glow: false, s: 14 * detail)))
+        keyTop.emission.contents = tex(MacBookModel.pot(MacBookModel.legends(glow: true, s: 14 * detail)), srgb: false)
         MacBookModel.crisp(keyTop.diffuse); MacBookModel.crisp(keyTop.emission)
-        wellFloor.emission.contents = MacBookModel.pot(MacBookModel.backlightSpill())
+        wellFloor.emission.contents = tex(MacBookModel.pot(MacBookModel.backlightSpill(s: 12 * detail)))
         MacBookModel.crisp(wellFloor.emission)
         let pad = MacBookModel.pbr(0.1, 0.105, 0.124, metal: 0.75, rough: 0.27)       // (glass: the deck's tone, glossier)
         let rubber = MacBookModel.pbr(0.025, 0.025, 0.027, metal: 0, rough: 0.95)
         let grille = MacBookModel.pbr(1, 1, 1, metal: 0.75, rough: aluRough)     // (the deck's own finish round the holes)
-        let gt = MacBookModel.grilleTextures()
-        grille.diffuse.contents = MacBookModel.pot(gt.0)
-        grille.metalness.contents = MacBookModel.pot(gt.1)
+        let gt = MacBookModel.grilleTextures(s: max(8, 24 * detail))
+        grille.diffuse.contents = tex(MacBookModel.pot(gt.0))
+        grille.metalness.contents = tex(MacBookModel.pot(gt.1), srgb: false)
         MacBookModel.crisp(grille.diffuse); MacBookModel.crisp(grille.metalness)
         // (no anisotropy: seen edge-on the holes blur into an even darker strip instead of beating into stripes)
         grille.diffuse.maxAnisotropy = 1; grille.metalness.maxAnisotropy = 1
@@ -175,7 +216,7 @@ final class MacBookModel {
         let o = Outline.rounded(Dim.width, Dim.depth, a: Dim.cornerA, e: Dim.cornerN, corner: 0.35, straight: 5, dense: { p in
             p.y < -Dim.depth / 2 + 0.01 && abs(p.x) < Dim.scoopHalf + 3   // (the front edge's middle: the scoop)
         }, denseStep: 0.2)
-        base.addChildNode(node(MacBookModel.baseShell(o), alu))
+        base.addChildNode(node(MacBookModel.baseShell(o), edge))
         base.addChildNode(node(MacBookModel.deckTop(o), alu))
         base.addChildNode(node(MacBookModel.baseBottom(o), alu))
         // the keyboard, in its well
@@ -226,7 +267,7 @@ final class MacBookModel {
         lid.addChildNode(body)
         let lo = Outline.rounded(Dim.width, Dim.lidLen, a: Dim.cornerA, e: Dim.cornerN, corner: 0.35, straight: 5)
         let lidOutline = lo.shifted(SIMD2(0, Dim.lidLen / 2))       // (its bottom end at y = 0)
-        body.addChildNode(node(MacBookModel.lidShell(lidOutline), alu))
+        body.addChildNode(node(MacBookModel.lidShell(lidOutline), edge))
         // the hinge's cover: a dark round spine along the lid's bottom end, that turns with it
         let spine = MacBookModel.pbr(0.05, 0.05, 0.053, metal: 0.6, rough: 0.4)
         body.addChildNode(node(MacBookModel.barrel(x0: -Dim.width / 2 + 9, x1: Dim.width / 2 - 9, y: Dim.lidT / 2 + 0.05, z: -Dim.lidT / 2, r: Dim.lidT / 2), spine))
@@ -239,7 +280,10 @@ final class MacBookModel {
         // the screen: the live picture, cut to its shape (rounded top corners, the notch) by a mask
         screen.lightingModel = .constant
         screen.diffuse.contents = NSColor.black
-        screen.multiply.contents = MacBookModel.screenMask()
+        // (a lit panel's black is a breath lighter than the glass round it: with none, an effect's dark read as a wide
+        // bezel, to critics)
+        screen.emission.contents = NSColor(white: 0.022, alpha: 1)
+        screen.multiply.contents = tex(MacBookModel.screenMask(width: Int(4096 * detail)), srgb: false)
         MacBookModel.crisp(screen.multiply)
         screen.diffuse.mipFilter = .linear
         screen.diffuse.maxAnisotropy = 16
@@ -256,7 +300,7 @@ final class MacBookModel {
         let sheen = SCNMaterial()
         sheen.lightingModel = .constant
         sheen.diffuse.contents = NSColor.black
-        sheen.reflective.contents = MacBookModel.glassEnvironment()
+        sheen.reflective.contents = MacBookModel.glassEnvironment(width: fine ? 1024 : 512)
         sheen.reflective.intensity = 0.36
         sheen.fresnelExponent = 0.5
         sheen.blendMode = .add
@@ -295,9 +339,10 @@ final class MacBookModel {
         l.color = NSColor(srgbRed: 0.93, green: 0.95, blue: 1, alpha: 1)
         l.castsShadow = true
         l.shadowMode = .deferred
-        l.shadowMapSize = CGSize(width: 4096, height: 4096)
+        // (a smaller map for the window, its blur radius in its texels halved to match: the same softness on the table)
+        l.shadowMapSize = fine ? CGSize(width: 4096, height: 4096) : CGSize(width: 2048, height: 2048)
         l.shadowSampleCount = 32
-        l.shadowRadius = 32
+        l.shadowRadius = fine ? 32 : 16
         l.shadowColor = NSColor(white: 0, alpha: 0.32)
         l.automaticallyAdjustsShadowProjection = false
         l.maximumShadowDistance = 5000
@@ -330,7 +375,7 @@ final class MacBookModel {
         // a soft dark contact shadow under the base
         let ao = SCNMaterial()
         ao.lightingModel = .constant
-        ao.diffuse.contents = MacBookModel.contactShadow()
+        ao.diffuse.contents = tex(MacBookModel.contactShadow())
         ao.writesToDepthBuffer = false
         ao.blendMode = .alpha
         ao.transparent.contents = ao.diffuse.contents
@@ -351,6 +396,46 @@ final class MacBookModel {
     }
 
     private func node(_ m: Mesh, _ mat: SCNMaterial) -> SCNNode { SCNNode(geometry: m.geometry(mat)) }
+
+    /// A picture for a material. As it is for the offline pictures (detail 1: as the owner approved them); for the window,
+    /// a texture of its own made here with its mipmap levels drawn on the CPU, so the process keeps no second copy of
+    /// the picture (SceneKit keeps a picture's pixels besides its texture: 20 MB for each of the larger ones) and no
+    /// blit encoder is ever made (the first one costs a process about 60 MB of driver memory).
+    private func tex(_ img: CGImage, srgb: Bool = true) -> Any {
+        guard detail < 1, let dev = MTLCreateSystemDefaultDevice() else { return img }
+        let w = img.width, h = img.height
+        let levels = Int(log2(Double(max(w, h)))) + 1
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: srgb ? .rgba8Unorm_srgb : .rgba8Unorm, width: w, height: h, mipmapped: true)
+        d.usage = .shaderRead
+        d.storageMode = .shared
+        guard let t = dev.makeTexture(descriptor: d),
+              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let base = c.data else { return img }
+        c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: base, bytesPerRow: w * 4)
+        // each level the average of 2 x 2 texels of the one above, in linear light for colour (as the GPU's own mipmaps
+        // are: averaged as stored, thin lit legends came out dimmer)
+        let toLinear: [Float] = (0..<256).map { let v = Float($0) / 255; return srgb ? (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)) : v }
+        func encode(_ v: Float) -> UInt8 {
+            let x = max(0, min(1, v)), e = srgb ? (x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055) : x
+            return UInt8((e * 255).rounded())
+        }
+        var cur = [UInt8](UnsafeBufferPointer(start: base.assumingMemoryBound(to: UInt8.self), count: w * h * 4))
+        var cw = w, ch = h
+        for k in 1..<levels {
+            let lw = max(1, cw / 2), lh = max(1, ch / 2)
+            var next = [UInt8](repeating: 0, count: lw * lh * 4)
+            for y in 0..<lh { for x in 0..<lw { for q in 0..<4 {
+                let x0 = min(cw - 1, 2 * x), x1 = min(cw - 1, 2 * x + 1), y0 = min(ch - 1, 2 * y), y1 = min(ch - 1, 2 * y + 1)
+                let a = cur[(y0 * cw + x0) * 4 + q], b = cur[(y0 * cw + x1) * 4 + q], c = cur[(y1 * cw + x0) * 4 + q], d = cur[(y1 * cw + x1) * 4 + q]
+                if q == 3 { next[(y * lw + x) * 4 + q] = UInt8((Int(a) + Int(b) + Int(c) + Int(d) + 2) / 4); continue }
+                next[(y * lw + x) * 4 + q] = encode((toLinear[Int(a)] + toLinear[Int(b)] + toLinear[Int(c)] + toLinear[Int(d)]) / 4)
+            } } }
+            t.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: k, withBytes: next, bytesPerRow: lw * 4)
+            (cur, cw, ch) = (next, lw, lh)
+        }
+        return t
+    }
 
     static func pbr(_ r: Double, _ g: Double, _ b: Double, metal: Double, rough: Double) -> SCNMaterial {
         let m = SCNMaterial()
@@ -576,7 +661,7 @@ final class MacBookModel {
                 for i in p.top.p.indices { p.top.t[i] = SIMD2<Float>(Float((Double(p.top.p[i].x) - k.r.minX) / k.r.width), Float((Double(p.top.p[i].z) - k.r.minY) / k.r.height)) }
                 touchSides = p.sides; touchTop = p.top; continue
             }
-            sides = sides.merged(with: p.sides); tops = tops.merged(with: p.top)
+            sides.append(p.sides); tops.append(p.top)
         }
         let k = Keyboard(well: well, sides: sides, tops: tops, touchSides: touchSides, touchTop: touchTop)
         keyboardCache = k
@@ -620,11 +705,10 @@ final class MacBookModel {
     }
 
     /// The key tops' picture: black, the legends a light grey (unlit), laid out as the keys are, 14 pixels a millimetre.
-    static func legends(glow: Bool) -> CGImage {
+    static func legends(glow: Bool, s: Double = 14) -> CGImage {
         let keys = keyLayout()
         let kx0 = keys.map { $0.r.minX }.min()!, kx1 = keys.map { $0.r.maxX }.max()!
         let kz0 = keys.map { $0.r.minY }.min()!, kz1 = keys.map { $0.r.maxY }.max()!
-        let s = 14.0
         let W = Int((kx1 - kx0) * s), H = Int((kz1 - kz0) * s)
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!
         let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -632,7 +716,7 @@ final class MacBookModel {
         c.setFillColor(glow ? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1) : CGColor(srgbRed: 0.02, green: 0.02, blue: 0.022, alpha: 1))
         c.fill(CGRect(x: 0, y: 0, width: W, height: H))
         c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1)        // y down, as z runs toward the front
-        if glow { c.setShadow(offset: .zero, blur: 4, color: CGColor(srgbRed: 1, green: 0.9, blue: 0.75, alpha: 0.7)) }     // (a faint bloom round the lit legends)
+        if glow { c.setShadow(offset: .zero, blur: 4 * s / 14, color: CGColor(srgbRed: 1, green: 0.9, blue: 0.75, alpha: 0.7)) }     // (a faint bloom round the lit legends)
         let ns = NSGraphicsContext(cgContext: c, flipped: true)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ns
@@ -685,8 +769,8 @@ final class MacBookModel {
 
     /// The backlight's spill: light escaping round each key into the gaps, a soft warm halo on the well's floor (the keys
     /// themselves cover the middle). Laid over the well, 10 pixels a millimetre.
-    static func backlightSpill() -> CGImage {
-        let well = keyboard().well, s = 12.0
+    static func backlightSpill(s: Double = 12) -> CGImage {
+        let well = keyboard().well
         let W = Int(well.width * s), H = Int(well.height * s)
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!
         let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -833,8 +917,8 @@ final class MacBookModel {
 
     /// The screen's shape, white on black: its top corners rounded, the notch with its lower corners rounded and its top
     /// corners flared into the glass. 4096 pixels across (13.6 a millimetre).
-    static func screenMask() -> CGImage {
-        let W = 4096, H = Int((4096 * Dim.screenH / Dim.screenW).rounded())
+    static func screenMask(width W: Int = 4096) -> CGImage {
+        let H = Int((Double(W) * Dim.screenH / Dim.screenW).rounded())
         let k = Double(W) / Dim.screenW
         let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
         c.setFillColor(gray: 0, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
@@ -868,8 +952,8 @@ final class MacBookModel {
     }
 
     /// The grille: rows of 0.55 mm holes, 0.95 mm apart, offset row to row; the aluminium's own colour round them.
-    static func grilleTextures() -> (CGImage, CGImage) {
-        let s = 24.0, W = Int(Dim.grilleW * s), H = Int(keyboard().well.height * s)
+    static func grilleTextures(s: Double = 24) -> (CGImage, CGImage) {
+        let W = Int(Dim.grilleW * s), H = Int(keyboard().well.height * s)
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!
         func make(_ bg: Double, _ hole: Double) -> CGImage {
             let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -929,16 +1013,22 @@ final class MacBookModel {
             c.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0.01, alpha: alpha))
             c.addPath(CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil)); c.fillPath()
         }
-        // a wide soft falloff, then a tight dark core right at the edge (the 1.5 mm gap under the base)
-        for i in 0..<30 { let t = Double(i) / 29; layer(2 + 40 * (1 - t), 0.038) }
+        // a wide soft falloff, fading to nothing 42 mm out: rings half a millimetre apart, each as dark as the falloff
+        // needs there over the rings outside it (30 even rings of 3.8% left a step at the outermost one, a line on the
+        // window's light card); then a tight dark core right at the edge (the 1.5 mm gap under the base)
+        var have = 0.0
+        for d in stride(from: 42.0, through: 2, by: -0.5) {
+            let want = 0.69 * pow(1 - (d - 2) / 40, 2.2)
+            if want > have { layer(d, (want - have) / (1 - have)); have = want }
+        }
         for i in 0..<14 { let t = Double(i) / 13; layer(-4 + 5.5 * (1 - t), 0.11) }
         return c.makeImage()!
     }
 
     /// What the lid's glass reflects: near black, a faint brighter sky above, and a soft diagonal sweep of light that
     /// crosses the screen at the angles the lid is usually open at.
-    static func glassEnvironment() -> CGImage {
-        let W = 1024, H = 512
+    static func glassEnvironment(width W: Int = 1024) -> CGImage {
+        let H = W / 2
         var px = [UInt8](repeating: 255, count: W * H * 4)
         for row in 0..<H {
             let lat = .pi / 2 - .pi * (Double(row) + 0.5) / Double(H)
@@ -965,8 +1055,8 @@ final class MacBookModel {
 
     /// The studio: a dim blue-black room, a broad soft box overhead, a long soft strip behind on the right (the deck's
     /// sheen and the edges' highlights), a soft panel in front on the right (the glass's reflection), and a dark floor.
-    static func environment() -> CGImage {
-        let W = 2048, H = 1024
+    static func environment(width W: Int = 2048) -> CGImage {
+        let H = W / 2
         var px = [UInt8](repeating: 255, count: W * H * 4)
         func box(_ d: SIMD3<Double>, center: SIMD3<Double>, halfW: Double, halfH: Double, soft: Double, tilt: Double = 0) -> Double {
             // a rectangle on the sphere around `center`, in angles; soft edges
@@ -1201,10 +1291,17 @@ struct Mesh {
 
     func merged(with o: Mesh) -> Mesh {
         var m = self
-        let base = UInt32(p.count)
-        m.p += o.p; m.n += o.n; m.t += o.t
-        m.i += o.i.map { $0 + base }
+        m.append(o)
         return m
+    }
+
+    /// Adds another mesh to this one, in place (merging 78 keys one copy at a time left about 60 MB of freed copies in
+    /// the process's footprint).
+    mutating func append(_ o: Mesh) {
+        let base = UInt32(p.count)
+        p += o.p; n += o.n; t += o.t
+        i.reserveCapacity(i.count + o.i.count)
+        for k in o.i { i.append(k + base) }
     }
 
     func geometry(_ mat: SCNMaterial) -> SCNGeometry {

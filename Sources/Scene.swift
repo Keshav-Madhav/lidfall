@@ -1,253 +1,244 @@
 import AppKit
 import Metal
+import SceneKit
 import simd
 
-/// The settings window's MacBook, drawn by the GPU at any lid angle: a 14-inch MacBook Pro front on (MacBook) whose
-/// screen plays the effect on your wallpaper. Every part is a quad put in place by the camera each frame, and what's on
-/// it is worked out per pixel (Preview.metal): no pictures of the MacBook at all, so nothing is ever scaled or blurred,
-/// and a drag moves the lid by any amount, not in steps. Drawn at the display's own scale (1x or 2x) with 4x
-/// multisampling. The same code draws the window's live preview and the pictures the checks and critics look at.
+/// The settings window's MacBook: the 3D MacBook Pro 14 (MacBookModel, the model the owner approved) in its
+/// three-quarter view, from the front left and a little above, its lid at any angle and its screen playing the effect
+/// on your wallpaper. Each frame Lidfall's own renderer draws the effect into the screen's texture (and its mipmap
+/// levels, so the desktop stays smooth as the lid tilts away), then SceneKit draws the MacBook with that texture on its
+/// screen, in the same command buffer. Drawn at the display's own scale with 8x multisampling at 2x; on a 1x display
+/// it is drawn at 2x with 4x multisampling and halved, so thin edges stay whole. The same code draws the window's live preview and the pictures the
+/// checks and critics look at.
 final class Scene {
-    /// The size drawn, in pixels, and the camera.
-    let size: CGSize
-    let cam: MacBook.Camera
-    private let renderer: Renderer
-    private let quad: MTLRenderPipelineState
-    private let device: MTLDevice
-    private let glow: MTLTexture
-    /// The effect's own target, and the desktop it bends (with its blur chain).
-    private let screen: MTLTexture
-    private let deskPixels: CVPixelBuffer, desk: MTLTexture, deskKeep: CVMetalTexture, chain: MTLTexture
-    private let viewProj: simd_float4x4
-    private var msaa: MTLTexture?
-    static let samples = 4
     /// The window's preview, in points.
     static let pointSize = CGSize(width: 520, height: 392)
-    /// Room kept clear round the MacBook, in points of a picture `pointSize` big: the readout and its label above it, a
-    /// hint below it.
-    struct Margins { var top = 48.0, bottom = 46.0, side = 12.0 }
+    /// What the drawing is drawn in (SceneKit's colour is sRGB; the layer shows it as sRGB).
+    static let format: MTLPixelFormat = .bgra8Unorm_srgb
+    /// Multisampling: 8 for pictures drawn at their own size (the window at 2x, the site), 4 when drawn twice as big.
+    let samples: Int
+    /// The furthest the lid goes in the preview: the demo opens to 112°, a drag to 120°, your lid is followed to 125°.
+    static let reach = 125.0
+    /// Room kept clear round the MacBook, in points of a picture `pointSize` big: the readout above it, a hint below it.
+    struct Margins { var top = 48.0, bottom = 48.0, side = 12.0 }
 
-    /// The camera for a picture this size (pixels), the MacBook as large as the margins allow.
-    static func camera(_ size: CGSize, _ m: Margins = Margins()) -> MacBook.Camera {
-        let k = Double(size.width / pointSize.width)
-        return .front(size, top: m.top * k, bottom: m.bottom * k, side: m.side * k)
+    /// The size drawn, in pixels (the drawable's), and the camera for it.
+    let size: CGSize
+    let view: MacBookModel.View
+    let model: MacBookModel
+    private let renderer: Renderer
+    private let device: MTLDevice
+    private let scn: SCNRenderer
+    /// The effect's target, with its mipmap levels, and views of each level for the passes that fill them.
+    private let screen: MTLTexture
+    private let levels: [MTLTexture]
+    private var mixed: MTLTexture?
+    private let deskPixels: CVPixelBuffer, desk: MTLTexture, deskKeep: CVMetalTexture, chain: MTLTexture
+    private let halve: MTLRenderPipelineState, halveSRGB: MTLRenderPipelineState, over: MTLRenderPipelineState
+    /// Drawn at twice `size` and halved (a 1x display).
+    private let twice: Bool
+    private var msaa: MTLTexture?, depth: MTLTexture?, big: MTLTexture?
+
+    /// The camera for a picture this size (pixels), the MacBook as large as the margins allow with its lid anywhere up to
+    /// `reach`.
+    static func view(_ size: CGSize, _ m: Margins = Margins(), reach: Double = Scene.reach) -> MacBookModel.View {
+        MacBookModel.view(size: size, margin: m.side / Double(pointSize.width), marginY: max(m.top, m.bottom) / Double(pointSize.height), maxAngle: reach)
     }
 
-    /// The screen's size on the picture at its largest, in pixels (its own shape, 3024 × 1964): the desktop and the
-    /// effect are drawn this big, so the screen is never magnified.
-    static func screenPixels(_ size: CGSize, _ m: Margins = Margins()) -> (Int, Int) {
-        let c = camera(size, m), f = MacBook.frame(96), M = MacBook.self
-        let a = M.add(M.add(f.hinge, M.mul(f.X, M.screenX)), M.mul(f.L, M.lidH - M.screenY))
-        let w = abs(c.p(M.add(a, M.mul(f.X, M.screenW))).x - c.p(a).x) * 1.04
-        let W = Int((w / 2).rounded(.up)) * 2
+    /// The effect's texture size for a picture this size: the screen's longest edge on the picture at any angle the
+    /// preview shows, a little over (its own shape, 3024 × 1964), so the screen is never magnified.
+    static func screenPixels(_ size: CGSize, _ m: Margins = Margins(), reach: Double = Scene.reach) -> (Int, Int) {
+        screenPixels(view(size, m, reach: reach), reach: reach)
+    }
+    static func screenPixels(_ v: MacBookModel.View, reach: Double = Scene.reach, scale: Double = 1) -> (Int, Int) {
+        let D = MacBookModel.Dim.self
+        let sx = D.screenW / 2, top = D.lidLen - D.bezelTop, bottom = top - D.screenH
+        var w = 0.0
+        for a in stride(from: 40.0, through: reach, by: 5) {
+            let c = [(-sx, bottom), (sx, bottom), (sx, top), (-sx, top)].map { v.project(MacBookModel.lidPoint($0.0, $0.1, angle: a)) }
+            func len(_ p: CGPoint, _ q: CGPoint) -> Double { hypot(Double(p.x - q.x), Double(p.y - q.y)) }
+            w = max(w, len(c[0], c[1]), len(c[3], c[2]), len(c[0], c[3]) * 3024 / 1964, len(c[1], c[2]) * 3024 / 1964)
+        }
+        let W = Int((w * 1.1 * scale / 2).rounded(.up)) * 2
         return (W, Int((Double(W) * 1964 / 3024 / 2).rounded(.up)) * 2)
     }
 
-    /// `desktop`: the picture on its screen (`screenPixels` big is plenty).
-    init(renderer: Renderer, size: CGSize, desktop: CVPixelBuffer, margins: Margins = Margins()) throws {
+    /// `desktop`: the picture on its screen (`screenPixels` big). `detail`: the model's texture detail (the window's is
+    /// lighter; pictures drawn larger take 1).
+    init(renderer: Renderer, size: CGSize, desktop: CVPixelBuffer, margins: Margins = Margins(), reach: Double = Scene.reach,
+         detail: Double = 0.25, view given: MacBookModel.View? = nil, background: Any? = nil, samples: Int? = nil) throws {
         (self.renderer, self.size, device) = (renderer, size, renderer.device)
-        cam = Scene.camera(size, margins)
+        // a 1x picture is drawn at 2x and halved, so thin edges stay whole; the window's 2x picture takes 8x multisampling
+        // (with 4x, an edge's highlight a pixel or two across broke into dots, to critics; drawn twice as big instead it
+        // held too, at three times the GPU time a frame, measured)
+        twice = size.width < Scene.pointSize.width * 1.5
+        self.samples = samples ?? (twice ? 4 : 8)
+        let drawn = self.twice ? CGSize(width: size.width * 2, height: size.height * 2) : size
+        view = given.map { MacBookModel.View(eye: $0.eye, target: $0.target, fov: $0.fov, size: drawn) } ?? Scene.view(drawn, margins, reach: reach)
+        model = MacBookModel(background: background, detail: detail)
+        model.floorGlow.isHidden = background == nil                 // (the window's card is the table)
+        model.place(view)
+        scn = SCNRenderer(device: device, options: nil)
+        scn.scene = model.scene
+        scn.pointOfView = model.cameraNode
+        scn.autoenablesDefaultLighting = false
+        // the small passes round SceneKit's (Preview.metal)
         guard let url = Bundle.main.url(forResource: "Preview", withExtension: "metal") else { throw Failure("Preview.metal is missing") }
-        let lib = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = lib.makeFunction(name: "quadVertex")
-        d.fragmentFunction = lib.makeFunction(name: "quadFragment")
-        d.rasterSampleCount = Scene.samples
-        let c = d.colorAttachments[0]!
-        c.pixelFormat = Renderer.format
-        c.isBlendingEnabled = true                                 // premultiplied "over"
-        (c.sourceRGBBlendFactor, c.sourceAlphaBlendFactor) = (.one, .one)
-        (c.destinationRGBBlendFactor, c.destinationAlphaBlendFactor) = (.oneMinusSourceAlpha, .oneMinusSourceAlpha)
-        quad = try device.makeRenderPipelineState(descriptor: d)
-        glow = try MTKLoader(device: renderer.device).texture(MacBook.glowSpot(), mipmapped: false)
+        let dev = renderer.device
+        let lib = try dev.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)
+        func pipe(_ f: String, _ format: MTLPixelFormat) throws -> MTLRenderPipelineState {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = lib.makeFunction(name: "previewFull")
+            d.fragmentFunction = lib.makeFunction(name: f)
+            d.colorAttachments[0].pixelFormat = format
+            return try dev.makeRenderPipelineState(descriptor: d)
+        }
+        halve = try pipe("previewHalve", Renderer.format)
+        halveSRGB = try pipe("previewHalve", Scene.format)
+        over = try pipe("previewOver", Renderer.format)
         // the effect's target and the desktop under it
         let w = CVPixelBufferGetWidth(desktop), h = CVPixelBufferGetHeight(desktop)
-        let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: w, height: h, mipmapped: false)
-        sd.usage = [.renderTarget, .shaderRead]
+        let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: w, height: h, mipmapped: true)
+        sd.mipmapLevelCount = min(sd.mipmapLevelCount, 7)
+        sd.usage = [.renderTarget, .shaderRead, .pixelFormatView]
         sd.storageMode = .private
-        guard let s = device.makeTexture(descriptor: sd), let (dt, keep) = renderer.texture(desktop), let ch = renderer.makeChain(width: w, height: h),
+        guard let s = dev.makeTexture(descriptor: sd), let srgb = s.makeTextureView(pixelFormat: .bgra8Unorm_srgb),
+              let (dt, keep) = renderer.texture(desktop), let ch = renderer.makeChain(width: w, height: h),
               let b = renderer.queue.makeCommandBuffer() else { throw Failure("no textures") }
+        levels = (0..<s.mipmapLevelCount).compactMap { s.makeTextureView(pixelFormat: s.pixelFormat, textureType: .type2D, levels: $0..<($0 + 1), slices: 0..<1) }
         renderer.buildChain(from: dt, into: ch, b)
         b.commit()
         (screen, deskPixels, desk, deskKeep, chain) = (s, desktop, dt, keep, ch)
-        viewProj = Scene.matrix(cam, size)
+        model.screen.diffuse.contents = srgb
     }
 
-    /// The camera as a clip-space matrix: the same projection as MacBook.Camera.p, so the CPU and the GPU agree exactly.
-    static func matrix(_ c: MacBook.Camera, _ size: CGSize) -> simd_float4x4 {
-        let W = Double(size.width), H = Double(size.height), s = c.scale
-        func row(_ v: MacBook.V3) -> SIMD4<Double> { SIMD4(v.x, v.y, v.z, -MacBook.dot(v, c.eye)) }
-        let r = row(c.right), u = row(c.up), f = row(c.fwd)
-        let r0 = r * (2 * s / W) + f * (2 * Double(c.center.x) / W - 1)
-        let r1 = u * (2 * s / H) + f * (2 * Double(c.center.y) / H - 1)
-        let r2 = f * 0.5
-        func fl(_ v: SIMD4<Double>) -> SIMD4<Float> { SIMD4(Float(v.x), Float(v.y), Float(v.z), Float(v.w)) }
-        return simd_float4x4(rows: [fl(r0), fl(r1), fl(r2), fl(f)])
-    }
-
-    private struct QuadIn {
-        var corners: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
-        var viewProj: simd_float4x4
-        var tint: SIMD4<Float>, tint2: SIMD4<Float>, extra: SIMD4<Float>
-        var rect: SIMD4<Float>, shape: SIMD4<Float>
-    }
-
-    private static func v4(_ v: MacBook.V3) -> SIMD4<Float> { SIMD4(Float(v.x), Float(v.y), Float(v.z), 1) }
-    private static func rgba(_ c: CGColor, _ a: CGFloat? = nil) -> SIMD4<Float> {
-        let k = c.converted(to: MacBook.space, intent: .defaultIntent, options: nil)?.components ?? [0, 0, 0, 1]
-        return SIMD4(Float(k[0]), Float(k[1]), Float(k[2]), Float(a ?? (k.count > 3 ? k[3] : 1)))
-    }
-
-    /// One frame: the lid at `angle` degrees, the effect at the progress that angle means from `start`.
-    func draw(angle: Double, effect: Effect, start: Double, look: Look, guide showGuide: Bool = true, into target: MTLTexture, _ b: MTLCommandBuffer) {
+    /// One frame: the lid at `angle` degrees, the effect at the progress that angle means from `start`, into `target`
+    /// (`size`, in `Scene.format`).
+    func draw(angle: Double, effect: Effect, start: Double, look: Look, into target: MTLTexture, _ b: MTLCommandBuffer) {
         // the effect on its screen
         let p = min(1, max(0, (start - angle) / (start - 4)))
         var v = Visual.settled(p, reference: start)
         v.defocus *= 0.6                                          // (a screen this small: less blur reads as the same)
         let sz = CGSize(width: screen.width, height: screen.height)
-        renderer.encode(effect, Uniforms.make(v, look: look, size: sz, src: sz, levels: chain.mipmapLevelCount), src: desk, chain: chain, into: screen, b)
-        // the scene
-        if msaa == nil || msaa!.width != target.width || msaa!.height != target.height {
-            let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: target.width, height: target.height, mipmapped: false)
-            md.textureType = .type2DMultisample
-            md.sampleCount = Scene.samples
-            md.usage = .renderTarget
-            md.storageMode = .memoryless
-            msaa = device.makeTexture(descriptor: md)
-        }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = msaa
-        pass.colorAttachments[0].resolveTexture = target
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .multisampleResolve
-        guard let e = b.makeRenderCommandEncoder(descriptor: pass) else { return }
-        e.setRenderPipelineState(quad)
-        typealias V = MacBook.V3
-        let M = MacBook.self
-        /// A quad: corners bottom left, bottom right, top right, top left; `rect` its own coordinates (top left, bottom
-        /// right, y down); `shape` per kind.
-        func draw(_ c: [V], kind: Float, tex: MTLTexture? = nil, over: MTLTexture? = nil, tint: SIMD4<Float> = .one, tint2: SIMD4<Float> = .one,
-                  rect: SIMD4<Float> = SIMD4(0, 0, 1, 1), shape: SIMD4<Float> = .zero, dash: Float = 0, line: Float = 0, opacity: Float = 1) {
-            let k = c.map(Scene.v4)
-            var q = QuadIn(corners: (k[0], k[1], k[2], k[3]), viewProj: viewProj, tint: tint, tint2: tint2, extra: SIMD4(kind, dash, line, opacity), rect: rect, shape: shape)
-            e.setVertexBytes(&q, length: MemoryLayout<QuadIn>.stride, index: 0)
-            e.setFragmentBytes(&q, length: MemoryLayout<QuadIn>.stride, index: 0)
-            e.setFragmentTexture(tex ?? glow, index: 0)
-            e.setFragmentTexture(over ?? glow, index: 1)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-        }
-        let w = M.width, d = M.depth, back = -d / 2, front = d / 2, m = 0.004            // (m: room round a part for its soft edge)
-        let f = M.frame(angle), L = f.L, N = f.N, X = f.X, hinge = f.hinge
-        /// A rectangle on the lid's plane (at `fr`), its own coordinates from the lid's top left corner, y down, `m` larger all round.
-        func lidQuad(_ fr: (hinge: V, L: V, X: V, N: V), out: Double = 0) -> [V] {
-            let o = M.sub(fr.hinge, M.mul(fr.N, out))
-            return [M.add(o, M.add(M.mul(fr.X, -m), M.mul(fr.L, -m))), M.add(o, M.add(M.mul(fr.X, w + m), M.mul(fr.L, -m))),
-                    M.add(o, M.add(M.mul(fr.X, w + m), M.mul(fr.L, M.lidH + m))), M.add(o, M.add(M.mul(fr.X, -m), M.mul(fr.L, M.lidH + m)))]
-        }
-        /// The lid's aluminium shell, where its back is, a hair larger all round than the glass: what shows of it round the
-        /// face is the lid's thickness and rim, an even edge at any angle (the same size, its corners and the face's crossed
-        /// and showed as forked tips when the lid was nearly shut, to critics).
-        let g = 0.0025
-        func shellQuad(_ fr: (hinge: V, L: V, X: V, N: V)) -> [V] {
-            let o = M.sub(M.sub(M.sub(fr.hinge, M.mul(fr.N, M.lidT)), M.mul(fr.X, g)), M.mul(fr.L, g))
-            return [M.add(o, M.add(M.mul(fr.X, -m), M.mul(fr.L, -m))), M.add(o, M.add(M.mul(fr.X, w + 2 * g + m), M.mul(fr.L, -m))),
-                    M.add(o, M.add(M.mul(fr.X, w + 2 * g + m), M.mul(fr.L, M.lidH + 2 * g + m))), M.add(o, M.add(M.mul(fr.X, -m), M.mul(fr.L, M.lidH + 2 * g + m)))]
-        }
-        let shellRect = SIMD4<Float>(Float(-m), Float(-m), Float(w + 2 * g + m), Float(M.lidH + 2 * g + m))
-        let shellShape = SIMD4<Float>(Float(w + 2 * g), Float(M.lidH + 2 * g), Float(M.lidCorner + g), Float(0.008 + g))
-        let lidRect = SIMD4<Float>(Float(-m), Float(-m), Float(w + m), Float(M.lidH + m))
-        let lidShape = SIMD4<Float>(Float(w), Float(M.lidH), Float(M.lidCorner), 0.008)   // (its corners: round at the top, tight at the hinge)
-        // 1. its soft shadow on the table
-        let ty = -0.006
-        draw([V(x: -w / 2 - 0.06, y: ty, z: front + 0.07), V(x: w / 2 + 0.06, y: ty, z: front + 0.07), V(x: w / 2 + 0.06, y: ty, z: back - 0.03), V(x: -w / 2 - 0.06, y: ty, z: back - 0.03)],
-             kind: 8, tint: SIMD4(0, 0, 0, 0.5), rect: SIMD4(-0.06, -0.03, Float(w) + 0.06, Float(d) + 0.07), shape: SIMD4(Float(w), Float(d), 0.04, 0.035))
-        // 2. the deck: aluminium, the keyboard, the trackpad
-        let dy = M.baseT
-        draw([V(x: -w / 2 - m, y: dy, z: front + m), V(x: w / 2 + m, y: dy, z: front + m), V(x: w / 2 + m, y: dy, z: back - m), V(x: -w / 2 - m, y: dy, z: back - m)],
-             kind: 7, rect: SIMD4(Float(-m), Float(-m), Float(w + m), Float(d + m)), shape: SIMD4(Float(w), Float(d), Float(M.corner), 0))
-        // the screen's light on the keys, fading as the lid comes down
-        let gz = back + 0.03
-        draw([V(x: -w / 2 + 0.04, y: dy + 0.0005, z: gz + 0.5), V(x: w / 2 - 0.04, y: dy + 0.0005, z: gz + 0.5),
-              V(x: w / 2 - 0.04, y: dy + 0.0005, z: gz), V(x: -w / 2 + 0.04, y: dy + 0.0005, z: gz)],
-             kind: 0, tex: glow, tint: Scene.rgba(M.col(0xbfcbff)), opacity: Float(0.45 * (1 - p)) * 0.4)
-        // the lid's shadow on the deck, deeper as it closes
-        let under = max(0, min(1, (100 - angle) / 85))
-        if under > 0 {
-            let reach = min(d - 0.02, M.lidH * max(0.2, cos(angle * .pi / 180)) + 0.05)
-            draw([V(x: -w / 2 + 0.02, y: dy + 0.001, z: back + 0.01), V(x: w / 2 - 0.02, y: dy + 0.001, z: back + 0.01),
-                  V(x: w / 2 - 0.02, y: dy + 0.001, z: back + reach), V(x: -w / 2 + 0.02, y: dy + 0.001, z: back + reach)],
-                 kind: 1, tint: SIMD4(0, 0, 0, Float(0.8 * under)), tint2: SIMD4(0, 0, 0, 0))
-        }
-        // the hinge, dark, in the gap between the deck and the lid
-        draw([V(x: -w / 2 + 0.04, y: dy, z: back + 0.008), V(x: w / 2 - 0.04, y: dy, z: back + 0.008),
-              V(x: w / 2 - 0.04, y: dy + 0.02, z: back + 0.008), V(x: -w / 2 + 0.04, y: dy + 0.02, z: back + 0.008)],
-             kind: 1, tint: SIMD4(0.03, 0.03, 0.032, 1), tint2: SIMD4(0.07, 0.07, 0.075, 1))
-        // 3. the base's front: its lit top edge, the thumb scoop, the feet under its ends
-        let bt = Float(M.baseT)
-        draw([V(x: -w / 2 - m, y: -0.008 - m, z: front), V(x: w / 2 + m, y: -0.008 - m, z: front), V(x: w / 2 + m, y: M.baseT + m, z: front), V(x: -w / 2 - m, y: M.baseT + m, z: front)],
-             kind: 6, rect: SIMD4(Float(-m), Float(-m), Float(w + m), bt + 0.008 + Float(m)), shape: SIMD4(Float(w), bt, 0, 0))
-        // where the effect starts: a dashed lid behind the real one, once the lid is well below it (the window labels it)
-        if showGuide && angle < start {
-            let past = Float(max(0.45, min(1, 1 - (start - angle - 10) / 40))), meet = Float(max(0, min(1, (start - angle - 3) / 4)))
-            draw(lidQuad(M.frame(start)), kind: 2, tint: Scene.rgba(M.col(0x8ea2ff), 0.9), rect: lidRect, shape: lidShape, dash: 22, line: 0.0045, opacity: past * meet)
-        }
-        // 4. the lid: its face (with its top edge's thickness when that faces you) or, nearly shut, its back
-        let faceSeen = M.dot(N, M.sub(cam.eye, M.add(hinge, M.mul(L, M.lidH / 2)))) > 0
-        if faceSeen {
-            draw(shellQuad(f), kind: 5, tint: SIMD4(0.27, 0.266, 0.275, 1), tint2: SIMD4(0.36, 0.355, 0.365, 1), rect: shellRect, shape: shellShape)
-            draw(lidQuad(f), kind: 4, tex: screen, over: desk, rect: lidRect, shape: lidShape)
+        let u = Uniforms.make(v, look: look, size: sz, src: sz, levels: chain.mipmapLevelCount)
+        if effect.needsDesktop {
+            renderer.encode(effect, u, src: desk, chain: chain, into: levels[0], b)
         } else {
-            // nearly shut: its front edge (the top edge, open), lit, under its back; then the back, plain aluminium
-            let a0 = M.add(M.add(hinge, M.mul(L, M.lidH)), M.mul(X, M.lidCorner * 0.5)), a1 = M.add(a0, M.mul(X, w - M.lidCorner))
-            draw([M.sub(a0, M.mul(N, M.lidT)), M.sub(a1, M.mul(N, M.lidT)), a1, a0], kind: 1, tint: SIMD4(0.2, 0.198, 0.205, 1), tint2: SIMD4(0.38, 0.375, 0.385, 1))
-            draw(shellQuad(f), kind: 5, tint: SIMD4(0.2, 0.198, 0.205, 1), tint2: SIMD4(0.26, 0.256, 0.265, 1), rect: shellRect, shape: shellShape)
-            // a little of the screen's light escaping at its front edge
-            let a = M.add(M.add(hinge, M.mul(L, M.lidH - 0.004)), M.mul(X, M.lidCorner + 0.03))
-            let g = Float(0.3 * 0.45 * (1 - p) + 0.06)
-            draw([a, M.add(a, M.mul(X, w - 2 * M.lidCorner - 0.06)), M.add(M.add(a, M.mul(X, w - 2 * M.lidCorner - 0.06)), M.mul(L, 0.003)), M.add(a, M.mul(L, 0.003))],
-                 kind: 1, tint: Scene.rgba(M.col(0xbfcbff), CGFloat(g)), tint2: Scene.rgba(M.col(0xbfcbff), CGFloat(g)))
+            // (Dusk is see-through: drawn, then laid over the desktop)
+            if mixed == nil {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: screen.width, height: screen.height, mipmapped: false)
+                d.usage = [.renderTarget, .shaderRead]; d.storageMode = .private
+                mixed = device.makeTexture(descriptor: d)
+            }
+            guard let mixed else { return }
+            renderer.encode(effect, u, src: desk, chain: chain, into: mixed, b)
+            pass(over, into: levels[0], b) { $0.setFragmentTexture(mixed, index: 0); $0.setFragmentTexture(self.desk, index: 1) }
         }
+        for k in 1..<levels.count { pass(halve, into: levels[k], b) { $0.setFragmentTexture(self.levels[k - 1], index: 0) } }
+        // the MacBook
+        model.angle = angle
+        SCNTransaction.flush()                                    // (now, not at the end of this run loop turn: no frame late)
+        let w = Int(view.size.width), h = Int(view.size.height)
+        if msaa == nil || msaa!.width != w || msaa!.height != h {
+            func tex(_ f: MTLPixelFormat, _ n: Int, _ usage: MTLTextureUsage, _ mode: MTLStorageMode) -> MTLTexture? {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: f, width: w, height: h, mipmapped: false)
+                if n > 1 { d.textureType = .type2DMultisample; d.sampleCount = n }
+                d.usage = usage; d.storageMode = mode
+                return device.makeTexture(descriptor: d)
+            }
+            msaa = tex(Scene.format, samples, .renderTarget, .memoryless)
+            depth = tex(.depth32Float, samples, .renderTarget, .memoryless)
+            big = twice ? tex(Scene.format, 1, [.renderTarget, .shaderRead], .private) : nil
+        }
+        let rp = MTLRenderPassDescriptor()
+        rp.colorAttachments[0].texture = msaa
+        rp.colorAttachments[0].resolveTexture = twice ? big : target
+        rp.colorAttachments[0].loadAction = .clear
+        rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        rp.colorAttachments[0].storeAction = .multisampleResolve
+        rp.depthAttachment.texture = depth
+        rp.depthAttachment.loadAction = .clear
+        rp.depthAttachment.storeAction = .dontCare
+        scn.render(atTime: 0, viewport: CGRect(x: 0, y: 0, width: w, height: h), commandBuffer: b, passDescriptor: rp)
+        if twice, let big { pass(halveSRGB, into: target, b) { $0.setFragmentTexture(big, index: 0) } }
+    }
+
+    private func pass(_ p: MTLRenderPipelineState, into t: MTLTexture, _ b: MTLCommandBuffer, _ set: (MTLRenderCommandEncoder) -> Void) {
+        let d = MTLRenderPassDescriptor()
+        d.colorAttachments[0].texture = t
+        d.colorAttachments[0].loadAction = .dontCare
+        d.colorAttachments[0].storeAction = .store
+        guard let e = b.makeRenderCommandEncoder(descriptor: d) else { return }
+        e.setRenderPipelineState(p)
+        set(e)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         e.endEncoding()
     }
 
-    /// Where the dashed lid's top left corner falls in the window's preview, in points from its top left: its label goes there.
-    static func startLabel(start: Double) -> CGPoint {
-        let size = CGSize(width: pointSize.width * 2, height: pointSize.height * 2), cam = camera(size)
-        let f = MacBook.frame(start)
-        let p = cam.p(MacBook.add(f.hinge, MacBook.mul(f.L, MacBook.lidH)))
-        return CGPoint(x: p.x / 2, y: (size.height - p.y) / 2)
-    }
+    /// Draws one frame off screen and waits (when the scene is made: SceneKit compiles its shaders and prepares the
+    /// room's light on its first frame, so the window's first frame on screen is quick).
+    func warm() { _ = image(angle: LidMotion.top, effect: .card, start: 90) }
 
-    /// A still of the scene, read back (the checks and critics).
-    func image(angle: Double, effect: Effect, start: Double, look: Look = Look(), guide: Bool = true) -> CGImage? {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: Int(size.width), height: Int(size.height), mipmapped: false)
+    /// The dashed lid where the effect starts, as the window draws it under the MacBook (it's behind the lid, so the
+    /// MacBook covers it where it should): the lid face's outline at `start` degrees, and its top left corner, in points
+    /// of the preview from its top left.
+    static func guide(start: Double, in size: CGSize = pointSize) -> (outline: [CGPoint], corner: CGPoint) {
+        if let g = guideKept, g.start == start, g.size == size { return g.guide }       // (asked for on every redraw of the window)
+        let v = view(size), D = MacBookModel.Dim.self
+        let o = Outline.rounded(D.width, D.lidLen, a: D.cornerA, e: D.cornerN, corner: 2, straight: 40).shifted(SIMD2(0, D.lidLen / 2)).inset(0.6)
+        let pts = o.p.map { v.project(MacBookModel.lidPoint($0.x, $0.y, 0.2, angle: start)) }
+        let g = (outline: pts, corner: v.project(MacBookModel.lidPoint(-D.width / 2 + D.cornerA * 0.3, D.lidLen, 0.2, angle: start)))
+        guideKept = (start, size, g)
+        return g
+    }
+    /// Where the dashed lid's label goes (its left end, and its middle line), in points of the preview: from the dashed
+    /// lid's top left corner, above both its top edge and the real lid's (at `lid` degrees) over the label's width, with
+    /// 8 points clear, and never above the card's top.
+    static func labelSpot(start: Double, lid: Double, width: Double = 132) -> CGPoint {
+        let v = view(pointSize), D = MacBookModel.Dim.self, corner = guide(start: start).corner
+        func edge(_ a: Double) -> [CGPoint] {
+            [0.2, -D.lidT - 0.3].flatMap { z in [-1.0, 1].map { s in v.project(MacBookModel.lidPoint(s * (D.width / 2 - D.cornerA * 0.3), D.lidLen, z, angle: a)) } }
+        }
+        // the highest each top edge reaches between the label's ends (each edge a line between its corners)
+        func top(_ pts: [CGPoint]) -> Double {
+            var best = Double.infinity
+            for k in stride(from: 0, to: pts.count, by: 2) {
+                let p = pts[k], q = pts[k + 1]
+                for x in [Double(corner.x), Double(corner.x) + width] {
+                    guard x >= min(p.x, q.x) - 4 && x <= max(p.x, q.x) + 4 else { continue }
+                    let t = q.x == p.x ? 0 : (x - p.x) / (q.x - p.x)
+                    best = min(best, p.y + (q.y - p.y) * min(1, max(0, t)))
+                }
+            }
+            return best
+        }
+        let y = min(top(edge(start)), top(edge(lid)), Double(corner.y))
+        return CGPoint(x: corner.x, y: max(16, y - 15))
+    }
+    private static var guideKept: (start: Double, size: CGSize, guide: (outline: [CGPoint], corner: CGPoint))?
+
+    /// A still of the scene, read back (the checks and critics): `size`, sRGB, premultiplied.
+    func image(angle: Double, effect: Effect, start: Double, look: Look = Look()) -> CGImage? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Scene.format, width: Int(size.width), height: Int(size.height), mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
         guard let t = device.makeTexture(descriptor: d), let b = renderer.queue.makeCommandBuffer() else { return nil }
-        draw(angle: angle, effect: effect, start: start, look: look, guide: guide, into: t, b)
+        draw(angle: angle, effect: effect, start: start, look: look, into: t, b)
         b.commit()
         b.waitUntilCompleted()
         var px = [UInt8](repeating: 0, count: t.width * t.height * 4)
         t.getBytes(&px, bytesPerRow: t.width * 4, from: MTLRegionMake2D(0, 0, t.width, t.height), mipmapLevel: 0)
         let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        return CGContext(data: &px, width: t.width, height: t.height, bitsPerComponent: 8, bytesPerRow: t.width * 4, space: MacBook.space, bitmapInfo: info)?.makeImage()
+        return CGContext(data: &px, width: t.width, height: t.height, bitsPerComponent: 8, bytesPerRow: t.width * 4, space: Paint.srgb, bitmapInfo: info)?.makeImage()
     }
 }
 
-/// CGImage to texture, premultiplied BGRA in Display P3, with mipmaps when it will be drawn smaller.
-private struct MTKLoader {
-    let device: MTLDevice
-    func texture(_ img: CGImage, mipmapped: Bool) throws -> MTLTexture {
-        let w = img.width, h = img.height
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        guard let c = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: MacBook.space, bitmapInfo: info) else { throw Failure("no context") }
-        c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: w, height: h, mipmapped: false)
-        d.usage = .shaderRead
-        guard let t = device.makeTexture(descriptor: d) else { throw Failure("no texture") }
-        t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: px, bytesPerRow: w * 4)
-        return t
+/// Colours and shapes for the pictures drawn in code (the preview's wallpaper, the checks' sheets).
+enum Paint {
+    static let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    static let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    static func col(_ h: UInt32, _ a: CGFloat = 1) -> CGColor {
+        CGColor(colorSpace: srgb, components: [CGFloat(h >> 16 & 255) / 255, CGFloat(h >> 8 & 255) / 255, CGFloat(h & 255) / 255, a])!
     }
+    static func rr(_ r: CGRect, _ rad: CGFloat) -> CGPath { CGPath(roundedRect: r, cornerWidth: min(rad, r.width / 2), cornerHeight: min(rad, r.height / 2), transform: nil) }
 }

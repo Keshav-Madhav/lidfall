@@ -24,6 +24,9 @@ import Metal
 ///   and the agent's memory is unchanged.
 /// - `sensor`: decodes reports, and reads the real sensor once (passively; SKIP on a Mac without one).
 /// - `preview <out.jpg>`: draws the catalogue picture (Resources/Preview.jpg).
+/// - `scene <folder>`: the window's 3D MacBook drawn off screen: never clipped, its cost, pictures.
+/// - `previewcost`: the window's live preview driven as the window drives it (demo, drag, Reduce Motion): frames, GPU,
+///   CPU and memory.
 /// A check fails with a FAIL line and a non-zero exit; SKIP says it couldn't run here and isn't a failure.
 enum Check {
     static var fails = 0
@@ -31,7 +34,7 @@ enum Check {
     static func note(_ s: String) { print("     ", s); fflush(stdout) }
 
     /// What draws needs a Metal device. Every Apple-silicon Mac has one; a CI runner's virtual machine may not.
-    private static let drawing: Set<String> = ["effects", "passthrough", "shots", "preview", "folds", "scene", "verify", "reel", "foldprobe", "tiles", "site", "model"]
+    private static let drawing: Set<String> = ["effects", "passthrough", "shots", "preview", "folds", "scene", "verify", "reel", "foldprobe", "tiles", "site", "model", "previewcost"]
 
     static func run(_ args: [String]) -> Int32 {
         if let d = Settings.scratch { UserDefaults.standard.removePersistentDomain(forName: d) }   // each check starts from the defaults
@@ -63,6 +66,7 @@ enum Check {
             case "reel": try reel(rest)
             case "scene": try scene(rest.first ?? "scene")
             case "verify": try verify()
+            case "previewcost": try previewCost()
             case "model": try model(rest)
             default: print("motion | effects | passthrough | manifest | addon | shots | update | resident | panel | sensor | preview | lidlog | stills | stream"); return 2
             }

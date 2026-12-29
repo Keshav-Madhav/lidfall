@@ -14,24 +14,24 @@ enum Wallpaper {
         CVPixelBufferLockBaseAddress(pb, [])
         defer { CVPixelBufferUnlockBaseAddress(pb, []) }
         guard let c = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: w, height: h, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
-                                space: MacBook.space, bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
+                                space: Paint.srgb, bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
         c.interpolationQuality = .high
         // fill the screen as the desktop does (cropped to its shape, never stretched)
         let k = max(Double(w) / Double(img.width), Double(h) / Double(img.height))
         let dw = Double(img.width) * k, dh = Double(img.height) * k
         c.draw(img, in: CGRect(x: (Double(w) - dw) / 2, y: (Double(h) - dh) / 2, width: dw, height: dh))
         let u = Double(h) / 982
-        c.setFillColor(MacBook.col(0xdfe5ff, 0.2))
+        c.setFillColor(Paint.col(0xdfe5ff, 0.2))
         c.fill(CGRect(x: 0, y: Double(h) - 24 * u, width: Double(w), height: 24 * u))
         // menu items left of the notch, status icons right of it (light marks, as on a real menu bar)
-        c.setFillColor(MacBook.col(0xffffff, 0.7))
-        for (i, wd) in [14.0, 26, 22, 30, 26].enumerated() { c.addPath(MacBook.rr(CGRect(x: (24 + Double(i) * 44) * u, y: Double(h) - 16 * u, width: wd * u, height: 7 * u), 3 * u)); c.fillPath() }
-        for i in 0..<4 { c.addPath(MacBook.rr(CGRect(x: Double(w) - (40 + Double(i) * 30) * u, y: Double(h) - 17 * u, width: 16 * u, height: 9 * u), 3 * u)); c.fillPath() }
+        c.setFillColor(Paint.col(0xffffff, 0.7))
+        for (i, wd) in [14.0, 26, 22, 30, 26].enumerated() { c.addPath(Paint.rr(CGRect(x: (24 + Double(i) * 44) * u, y: Double(h) - 16 * u, width: wd * u, height: 7 * u), 3 * u)); c.fillPath() }
+        for i in 0..<4 { c.addPath(Paint.rr(CGRect(x: Double(w) - (40 + Double(i) * 30) * u, y: Double(h) - 17 * u, width: 16 * u, height: 9 * u), 3 * u)); c.fillPath() }
         let dock = CGRect(x: Double(w) / 2 - 220 * u, y: 8 * u, width: 440 * u, height: 58 * u)
-        c.addPath(MacBook.rr(dock, 16 * u)); c.setFillColor(MacBook.col(0xe8ecff, 0.22)); c.fillPath()
+        c.addPath(Paint.rr(dock, 16 * u)); c.setFillColor(Paint.col(0xe8ecff, 0.22)); c.fillPath()
         for (i, t) in [0x5a8cff, 0xff9e4d, 0x5cd18c, 0xef5d6b, 0x9e76fa, 0xf9d64c].enumerated() {
-            c.addPath(MacBook.rr(CGRect(x: dock.minX + 16 * u + Double(i) * 70 * u, y: dock.minY + 7 * u, width: 44 * u, height: 44 * u), 10 * u))
-            c.setFillColor(MacBook.col(UInt32(t))); c.fillPath()
+            c.addPath(Paint.rr(CGRect(x: dock.minX + 16 * u + Double(i) * 70 * u, y: dock.minY + 7 * u, width: 44 * u, height: 44 * u), 10 * u))
+            c.setFillColor(Paint.col(UInt32(t))); c.fillPath()
         }
         return pb
     }
@@ -112,8 +112,8 @@ final class LidMotion {
 }
 
 /// Draws the preview MacBook into a CAMetalLayer on display ticks, only while the window can be seen and something
-/// changed. The Scene is made off the main thread when the window opens; until it's ready the card is simply empty
-/// and then fades in (no spinner: the wait is a fraction of a second).
+/// changed (the lid moved, or the effect or its settings). The Scene is made off the main thread when the window opens,
+/// and its first frame drawn there too; until it's ready the card is simply empty and then fades in (no spinner).
 final class PreviewDriver: ObservableObject {
     let motion = LidMotion()
     /// What the readout shows (whole degrees: it changes a few times a second, not 60).
@@ -129,6 +129,8 @@ final class PreviewDriver: ObservableObject {
     weak var view: PreviewView?
     private let queue = DispatchQueue(label: "app.lidfall.scene", qos: .userInitiated)
     private var making = false
+    /// (the checks) each frame's command buffer, before it's committed
+    var onFrame: ((MTLCommandBuffer) -> Void)?
 
     /// The display's scale (1 or 2): the scene is drawn at it, so its edges are a pixel wide on either.
     private(set) var scale: CGFloat = 2
@@ -144,6 +146,7 @@ final class PreviewDriver: ObservableObject {
             let r = try? Renderer()
             let (dw, dh) = Scene.screenPixels(size)
             let s = r.flatMap { r in Wallpaper.desktop(dw, dh).flatMap { try? Scene(renderer: r, size: size, desktop: $0) } }
+            s?.warm()
             DispatchQueue.main.async {
                 guard let self else { return }
                 Addon.log(s != nil ? "[preview] scene ready" : "[preview] the scene couldn't be made (renderer \(r != nil ? "made" : "missing"))")
@@ -166,6 +169,7 @@ final class PreviewDriver: ObservableObject {
         if !dirty, let l = lastDrawn, abs(l.0 - a) < 0.02, l.1 == effect, l.2 == start { return }
         guard let d = layer.nextDrawable(), let b = r.queue.makeCommandBuffer() else { return }
         scene.draw(angle: a, effect: effect, start: start, look: look, into: d.texture, b)
+        onFrame?(b)
         b.present(d)
         b.commit()
         lastDrawn = (a, effect, start)
@@ -186,11 +190,11 @@ final class PreviewView: NSView {
     init(driver: PreviewDriver) {
         self.driver = driver
         super.init(frame: NSRect(origin: .zero, size: Scene.pointSize))
-        metal.pixelFormat = Renderer.format
+        metal.pixelFormat = Scene.format
         metal.isOpaque = false
         metal.framebufferOnly = true
         metal.maximumDrawableCount = 2
-        metal.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
+        metal.colorspace = Paint.srgb
         metal.contentsScale = driver.scale
         metal.opacity = 0
         layer = metal
