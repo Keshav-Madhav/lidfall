@@ -11,7 +11,6 @@
 <link rel="preload" href="fonts/InstrumentSans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="media/hero.webp" as="image" type="image/webp" fetchpriority="high">
 <link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="media/frame.css">
 <link rel="icon" href="img/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="img/icon-64.png" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -39,8 +38,8 @@
 </header>
 
 <main id="main">
-  <!-- the first screen: blue hour, and Apple's MacBook Pro with Lidfall playing on its screen as the lid closes (the still
-       alone under Reduce Motion or without JavaScript). The frame and the videos come from tools/site-media.sh. -->
+  <!-- the first screen: blue hour, and Lidfall's 3D MacBook closing its lid with an effect playing on its screen (the still
+       alone under Reduce Motion or without JavaScript). The pictures are drawn by tools/site-media.sh. -->
   <section class="hero" id="top" aria-labelledby="hero-h">
     <div class="sky" aria-hidden="true"><i class="moon"></i><i class="stars"></i><i class="haze"></i></div>
     <div class="hero-in">
@@ -56,17 +55,11 @@
         <p class="fine meta"><span>Free and open source</span><i> · </i><span>macOS 14+</span><i> · </i><a class="nowrap" href="#download">Most Apple silicon MacBooks</a></p>
       </div>
       <figure class="hero-fig">
-        <div class="device device-hero">
-          <img class="frame" src="media/hero.webp" width="1903" height="1149" fetchpriority="high" alt="Lidfall on a MacBook Pro: as the lid closes, the desktop creases like a map, drains away from the top down, then tips back like a card">
-          <video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true">
-            <source data-src="media/hero-hevc.mp4" type='video/mp4; codecs="hvc1"'>
-            <source data-src="media/hero.mp4" type="video/mp4">
-          </video>
+        <div class="stage stage-hero">
+          <img class="still" src="media/hero.webp" width="1920" height="1280" fetchpriority="high" alt="A MacBook Pro closing its lid: as it closes, the desktop drains away like water, shrinks into a pale glowing ghost, then tips back like a card">
+          <video class="loop" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true" data-webm="media/hero-alpha.webm" data-hevc="media/hero-alpha.mov" data-h264="media/hero.mp4"></video>
         </div>
-        <figcaption class="readout" aria-hidden="true">
-          <svg class="gauge" viewBox="0 0 120 80" width="120" height="80"><path id="wedge" class="wedge" d="M36 70H80A44 44 0 0 0 53.9 29.8Z"/><path class="start" d="M36 70V4"/><path class="deck" d="M36 70H112"/><path id="lid" class="lid" d="M36 70H106" transform="rotate(-66 36 70)"/></svg>
-          <span class="say"><b id="fx">Fold</b><span>lid at <i id="deg">66°</i></span></span>
-        </figcaption>
+        <figcaption class="readout" aria-hidden="true"><b id="fx">Drain</b><span>lid at <i id="deg">84°</i></span></figcaption>
       </figure>
     </div>
   </section>
@@ -75,13 +68,13 @@
     <h2 id="effects-h">Seven effects.</h2>
     <p class="lead">Each starts from your desktop exactly as it is and fades to black just before the lid shuts.</p>
     <ul class="grid">
-      <li class="feature"><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/card.jpg" loading="lazy" alt="Card: the desktop tipping back from the hinge as the lid closes"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/card-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/card.mp4" type="video/mp4"></video></div><div class="say"><p><b>Card, the default</b>Tips back, away from you, pivoting on the hinge.</p><p class="rules">Whichever you choose, hold the lid still at any angle and your desktop comes back. Nothing happens until the lid passes 90° (you can change the angle), a nudge does nothing, and Esc stops an effect at once.</p></div></li>
-      <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/ghost.jpg" loading="lazy" alt="Ghost: the desktop sinking away as a pale, see-through ghost of itself"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/ghost-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/ghost.mp4" type="video/mp4"></video></div><p><b>Ghost</b>Shrinks away, pale and see-through.</p></li>
-      <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/hinge.jpg" loading="lazy" alt="Hinge: the desktop swelling from the hinge as the dark closes in"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/hinge-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/hinge.mp4" type="video/mp4"></video></div><p><b>Hinge</b>Swells toward you from the hinge as the dark closes in.</p></li>
-      <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/roll.jpg" loading="lazy" alt="Roll: the desktop rolling up from the top like a poster"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/roll-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/roll.mp4" type="video/mp4"></video></div><p><b>Roll</b>Rolls up like a poster, from the top down, leaving the dark behind it.</p></li>
-      <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/fold.jpg" loading="lazy" alt="Fold: the desktop creasing into panels like a map"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/fold-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/fold.mp4" type="video/mp4"></video></div><p><b>Fold</b>Creases into panels, like a map.</p></li>
-      <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/drain.jpg" loading="lazy" alt="Drain: the desktop draining away from the top down, like water"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/drain-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/drain.mp4" type="video/mp4"></video></div><p><b>Drain</b>Drains away from the top down, like water.</p></li>
-      <li><div class="device device-tile"><img class="frame" src="media/tile.webp" width="1143" height="690" loading="lazy" alt=""><img class="poster" src="media/dusk.jpg" loading="lazy" alt="Dusk: night coming down from the top of the screen"><video class="screen" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/dusk-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/dusk.mp4" type="video/mp4"></video></div><p><b>Dusk</b>Night falls from the top, with a soft light along the bottom.</p></li>
+      <li class="feature"><div class="stage tile"><img class="still" src="media/card.jpg" width="1140" height="760" loading="lazy" alt="Card: the desktop tipping back from the hinge as the lid closes"><video class="loop" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/card-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/card.mp4" type="video/mp4"></video></div><div class="say"><p><b>Card, the default</b>Tips back, away from you, pivoting on the hinge.</p><p class="rules">Whichever you choose, hold the lid still at any angle and your desktop comes back. Nothing happens until the lid passes 90° (you can change the angle), a nudge does nothing, and Esc stops an effect at once.</p></div></li>
+      <li><div class="stage tile"><img class="still" src="media/ghost.jpg" width="1140" height="760" loading="lazy" alt="Ghost: the desktop sinking away as a pale, see-through ghost of itself"><video class="loop" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/ghost-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/ghost.mp4" type="video/mp4"></video></div><p><b>Ghost</b>Shrinks away, pale and see-through.</p></li>
+      <li><div class="stage tile"><img class="still" src="media/hinge.jpg" width="1140" height="760" loading="lazy" alt="Hinge: the desktop swelling from the hinge as the dark closes in"><video class="loop" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/hinge-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/hinge.mp4" type="video/mp4"></video></div><p><b>Hinge</b>Swells toward you from the hinge as the dark closes in.</p></li>
+      <li><div class="stage tile"><img class="still" src="media/roll.jpg" width="1140" height="760" loading="lazy" alt="Roll: the desktop rolling up from the top like a poster"><video class="loop" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/roll-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/roll.mp4" type="video/mp4"></video></div><p><b>Roll</b>Rolls up like a poster, from the top down, leaving the dark behind it.</p></li>
+      <li><div class="stage tile"><img class="still" src="media/fold.jpg" width="1140" height="760" loading="lazy" alt="Fold: the desktop creasing into panels like a map"><video class="loop" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/fold-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/fold.mp4" type="video/mp4"></video></div><p><b>Fold</b>Creases into panels, like a map.</p></li>
+      <li><div class="stage tile"><img class="still" src="media/drain.jpg" width="1140" height="760" loading="lazy" alt="Drain: the desktop draining away from the top down, like water"><video class="loop" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/drain-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/drain.mp4" type="video/mp4"></video></div><p><b>Drain</b>Drains away from the top down, like water.</p></li>
+      <li><div class="stage tile"><img class="still" src="media/dusk.jpg" width="1140" height="760" loading="lazy" alt="Dusk: night coming down from the top of the screen"><video class="loop" muted loop playsinline preload="none" disableremoteplayback aria-hidden="true"><source data-src="media/dusk-hevc.mp4" type='video/mp4; codecs="hvc1"'><source data-src="media/dusk.mp4" type="video/mp4"></video></div><p><b>Dusk</b>Night falls from the top, with a soft light along the bottom.</p></li>
     </ul>
     <figure class="window"><picture><img src="img/window.jpg" width="1600" height="1077" alt="Lidfall's window: a drawn MacBook closing its lid with the chosen effect on its screen, the effect's settings beside it and the seven effects below"></picture><figcaption>Lidfall’s window: choose an effect and set its strength, blur and shadow.</figcaption></figure>
   </section>
@@ -135,29 +128,42 @@
 <footer class="wrap foot">
   <p>Inspired by Shivam Chopra’s <a href="https://github.com/shivamchopra7/Macbook-Duo-App">Foldbook</a> and written from scratch. Sam Henri Gold’s <a href="https://github.com/samhenrigold/LidAngleSensor">LidAngleSensor</a> first showed how to read the lid sensor.</p>
   <p class="fine">GNU GPL, version 3 · <a href="https://github.com/Keshav-Madhav/lidfall">Source on GitHub</a></p>
-  <p class="fine legal">Apple, MacBook, MacBook Air, MacBook Pro and macOS are trademarks of Apple Inc., registered in the U.S. and other countries. The MacBook Pro pictured is Apple’s own product image and may not be copied or reused. Lidfall isn’t made by Apple.</p>
+  <p class="fine legal">Apple, MacBook, MacBook Air, MacBook Pro and macOS are trademarks of Apple Inc., registered in the U.S. and other countries. The MacBook pictured is drawn by Lidfall itself, to Apple’s published size. Lidfall isn’t made or endorsed by Apple.</p>
 </footer>
 <script src="media/hero-timeline.js"></script>
 <script>
-/* The screens play only in view, and never under Reduce Motion: until then (and without JavaScript) each shows its still.
-   The line under the hero follows its video: which effect, and the lid's angle, drawn from the side. */
+/* The loops play only in view, and never under Reduce Motion: until then (and without JavaScript) each shows its still.
+   The line under the hero follows its video: which effect, and the lid's angle. */
 (() => {
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const shown = new Set();
-  const load = v => { if (v.dataset.on) return; v.dataset.on = 1; v.querySelectorAll("source").forEach(s => s.src = s.dataset.src); v.load(); };
+  /* the hero is drawn on nothing, so the sky shows round it: HEVC with alpha in Safari (and every iPhone browser), VP9
+     with alpha elsewhere, and failing both, H.264 drawn on the sky with its edges faded */
+  const webkit = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium|Edg\/|OPR\//.test(navigator.userAgent);
+  const hero = v => {
+    if (webkit && v.canPlayType('video/mp4; codecs="hvc1"')) return v.dataset.hevc;
+    if (!webkit && v.canPlayType('video/webm; codecs="vp9"')) return v.dataset.webm;
+    v.parentElement.classList.add("baked"); return v.dataset.h264;
+  };
+  const load = v => {
+    if (v.dataset.on) return; v.dataset.on = 1;
+    if (v.dataset.h264) v.src = hero(v); else v.querySelectorAll("source").forEach(s => s.src = s.dataset.src);
+    v.load();
+  };
   const sync = v => { if (still.matches || !shown.has(v)) return v.pause(); load(v); v.play().catch(() => {}); };
   const io = new IntersectionObserver(es => es.forEach(e => { e.isIntersecting ? shown.add(e.target) : shown.delete(e.target); sync(e.target); }), { rootMargin: "120px 0px" });
-  document.querySelectorAll("video.screen").forEach(v => { v.addEventListener("playing", () => v.classList.add("on"), { once: true }); io.observe(v); });
-  still.addEventListener("change", () => document.querySelectorAll("video.screen").forEach(sync));
-  const h = window.lidfallHero, v = document.querySelector(".device-hero video"), fx = document.getElementById("fx"), deg = document.getElementById("deg"), lid = document.getElementById("lid"), wedge = document.getElementById("wedge");
+  document.querySelectorAll("video.loop").forEach(v => { v.addEventListener("playing", () => { v.classList.add("on"); v.parentElement.classList.add("playing"); }, { once: true }); io.observe(v); });
+  still.addEventListener("change", () => document.querySelectorAll("video.loop").forEach(sync));
+  const top = document.querySelector(".top"), moved = () => top.classList.toggle("moved", scrollY > 40);
+  addEventListener("scroll", moved, { passive: true }); moved();
+  const h = window.lidfallHero, v = document.querySelector(".stage-hero video"), fx = document.getElementById("fx"), deg = document.getElementById("deg");
   if (!h || !v) return;
   let last = -1;
   const tick = () => {
     const i = Math.floor(v.currentTime * h.fps) % h.a.length;
     if (i !== last && v.classList.contains("on")) {
-      last = i; const a = h.a[i], r = a * Math.PI / 180;
-      fx.textContent = h.names[+h.e[i]]; deg.textContent = a + "°"; lid.setAttribute("transform", `rotate(${-a} 36 70)`);
-      wedge.setAttribute("d", `M36 70H80A44 44 0 0 0 ${(36 + 44 * Math.cos(r)).toFixed(1)} ${(70 - 44 * Math.sin(r)).toFixed(1)}Z`);
+      last = i; fx.textContent = h.names[+h.e[i]]; deg.textContent = h.a[i] + "°";
+      fx.classList.toggle("waits", h.a[i] >= (h.start || 0));      // (the name lit only once its effect shows)
     }
     v.requestVideoFrameCallback ? v.requestVideoFrameCallback(tick) : requestAnimationFrame(tick);
   };

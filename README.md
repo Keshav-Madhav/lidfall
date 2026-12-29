@@ -2,7 +2,7 @@
 
 <p align="center">Your desktop follows the lid as it closes.</p>
 
-<p align="center"><img src="docs/lidfall.webp" width="760" alt="A desktop as the lid closes three times: it creases like a map, drains away from the top down, then tips back like a card"></p>
+<p align="center"><img src="docs/lidfall.webp" width="760" alt="A MacBook closing its lid three times: its desktop drains away like water, shrinks into a pale glowing ghost, then tips back like a card"></p>
 
 <p align="center">Free and open source · macOS 14+ · Most Apple silicon MacBooks (see <a href="#get-it">Get it</a>)</p>
 

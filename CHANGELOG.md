@@ -5,6 +5,8 @@
 - The window's MacBook is a 3D model of a 14-inch MacBook Pro, made to Apple's published size and seen from the front
   left: its lid moves with the demo, with your own lid and with a drag, and your effect plays on its screen. It is
   drawn only while something changes, sharp at 1x and 2x, never cut off at any angle.
+- The website shows the same MacBook: the first screen's lid closes and opens with the effects playing, and each
+  effect has a loop of its own.
 - Roll winds your desktop round its roll, lit as a cylinder. Hinge's light closes in on the hinge as an arch.
 - The live stream runs at 30 frames a second, at the display's point size: less work for WindowServer and the GPU
   during a fold, the look the same.
