@@ -27,6 +27,9 @@ import Metal
 /// - `scene <folder>`: the window's 3D MacBook drawn off screen: never clipped, its cost, pictures.
 /// - `previewcost`: the window's live preview driven as the window drives it (demo, drag, Reduce Motion): frames, GPU,
 ///   CPU and memory.
+/// - `panelmem [1]`: the window's preview's memory: made, opening, drawing, still (Reduce Motion), hidden (at 2x, or 1x).
+/// - `scenediff <out> [<ref>]`: the window's MacBook drawn every way it can be seen; with <ref>, compared with an
+///   earlier build's pictures value by value (the proof a change draws the same).
 /// A check fails with a FAIL line and a non-zero exit; SKIP says it couldn't run here and isn't a failure.
 enum Check {
     static var fails = 0
@@ -34,7 +37,7 @@ enum Check {
     static func note(_ s: String) { print("     ", s); fflush(stdout) }
 
     /// What draws needs a Metal device. Every Apple-silicon Mac has one; a CI runner's virtual machine may not.
-    private static let drawing: Set<String> = ["effects", "passthrough", "shots", "preview", "folds", "scene", "verify", "reel", "foldprobe", "tiles", "site", "model", "previewcost"]
+    private static let drawing: Set<String> = ["effects", "passthrough", "shots", "preview", "folds", "scene", "verify", "reel", "foldprobe", "tiles", "site", "model", "previewcost", "panelmem", "scenediff"]
 
     static func run(_ args: [String]) -> Int32 {
         if let d = Settings.scratch { UserDefaults.standard.removePersistentDomain(forName: d) }   // each check starts from the defaults
@@ -67,6 +70,8 @@ enum Check {
             case "scene": try scene(rest.first ?? "scene")
             case "verify": try verify()
             case "previewcost": try previewCost()
+            case "panelmem": try panelMem(rest)
+            case "scenediff": try sceneDiff(rest)
             case "model": try model(rest)
             default: print("motion | effects | passthrough | manifest | addon | shots | update | resident | panel | sensor | preview | lidlog | stills | stream"); return 2
             }
