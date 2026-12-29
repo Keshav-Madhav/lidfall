@@ -2,7 +2,8 @@
 # Ships a version from this Mac (Lidfall has no CI signing yet: every release is made here).
 #   tools/release-local.sh 1.1.0
 #   tools/release-local.sh 1.1.0 --dry-run   everything up to the publish (no origin or GitHub needed): the zip, Lidfall.zip
-#                                            and the signed update.json are kept in build/release-dry-run/
+#                                            and the signed update.json are kept in build/release-dry-run/ (SKIP_TESTS=1
+#                                            skips tools/test.sh there, for when the tests were run on their own)
 # It checks VERSION, the branch, CHANGELOG and every test, then:
 #   - builds the release app here, signed ad hoc with Lidfall's fixed requirement (identifier "app.lidfall", as every
 #     local build: macOS keys the Screen Recording permission to it, so it holds across updates made this way)
@@ -40,7 +41,8 @@ fi
 fi
 
 # both builds with no warnings, and every offline check on each
-tools/test.sh || { echo "✗ the tests failed: no release"; exit 1; }
+if [ -n "$dry" ] && [ "${SKIP_TESTS:-}" = 1 ]; then echo "• dry run: tests skipped (SKIP_TESTS=1, for when they were run on their own; a real release always runs them)"
+else tools/test.sh || { echo "✗ the tests failed: no release"; exit 1; }; fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
