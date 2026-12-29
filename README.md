@@ -73,8 +73,10 @@ your own certificate.
 
 With [Tidewall](https://tidewall.keshav-madhav.com) installed, its Add-ons page installs Lidfall for you. Lidfall then
 starts alongside it, gets its own page in Tidewall's settings and adds its controls to Tidewall's menu (on or off, the
-effect, Clear when the lid stops, Preview Effect). Tidewall offers it only on a Mac with a lid sensor. Lidfall works the
-same without Tidewall.
+effect, Clear when the lid stops, Preview Effect). From Tidewall 1.9.1 that page also shows Lidfall's live 3D MacBook,
+the same as in Lidfall's own window, with the effect and its look beside it: Lidfall draws it (`--embed`, a process of
+its own) only while the page is open. Tidewall offers it only on a Mac with a lid sensor. Lidfall works the same
+without Tidewall.
 
 ## How light it is
 

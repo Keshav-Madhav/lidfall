@@ -28,3 +28,30 @@ fragment float4 previewOver(VOut in [[stage_in]], texture2d<float> fx [[texture(
     float4 f = fx.read(p), d = desk.read(p);
     return float4(f.rgb + d.rgb * (1 - f.a), 1);
 }
+
+// Tidewall's live preview of Lidfall (Sources/Embed.swift): the stage's pieces (each a picture SwiftUI drew, and the
+// MacBook) laid over each other, in order, where the window lays them, then cut to the stage's rounded shape. All in the
+// pictures' own sRGB values, as Core Animation lays the window's layers over each other.
+struct LiveV { float4 pos [[position]]; float2 uv; };
+
+// a picture's rect (points, from the stage's top left: x, y, w, h) and the stage's size in points
+vertex LiveV liveQuad(uint vid [[vertex_id]], constant float4 &rect [[buffer(0)]], constant float2 &stage [[buffer(1)]]) {
+    float2 c = float2(vid & 1, vid >> 1);
+    float2 p = rect.xy + c * rect.zw;
+    LiveV o;
+    o.pos = float4(p.x / stage.x * 2 - 1, 1 - p.y / stage.y * 2, 0, 1);
+    o.uv = c;
+    return o;
+}
+
+constexpr sampler livePix(filter::linear, address::clamp_to_edge);
+
+// a premultiplied picture at `alpha` (laid over what's there: one, one minus source alpha)
+fragment float4 liveTex(LiveV in [[stage_in]], texture2d<float> t [[texture(0)]], constant float &alpha [[buffer(0)]]) {
+    return t.sample(livePix, in.uv) * alpha;
+}
+
+// the stage's shape (a picture of it): what's outside is cut away (what's there, times its alpha)
+fragment float4 liveMask(LiveV in [[stage_in]], texture2d<float> t [[texture(0)]]) {
+    return float4(0, 0, 0, t.sample(livePix, in.uv).a);
+}

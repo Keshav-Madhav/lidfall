@@ -21,6 +21,8 @@ final class Agent: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem?
     private var iconShown = false
     private var panel: Process?
+    /// Tidewall's live preview of Lidfall, a process of its own while Tidewall's page shows it (Embed.swift).
+    private var embed: (process: Process, socket: String)?
     private var updating: Process?
     private var letGo: [(NotificationCenter, NSObjectProtocol)] = []
     private var askedTidewall = false
@@ -93,6 +95,7 @@ final class Agent: NSObject, NSApplicationDelegate {
             self?.openPanel(from: anchor)
         }
         addon.onAction = { [weak self] a in self?.act(a) }
+        addon.onPreview = { [weak self] socket in self?.preview(socket) }
         addon.panelExtras = { [weak self] in self?.panelExtras() ?? [:] }
         let resume = UserDefaults.standard.string(forKey: "resumeTidewall")?.split(separator: ":")
         addon.start(following: resume.flatMap { r in r.first.flatMap { Int32($0) }.map { ($0, r.count > 1 ? String(r[1]) : nil) } })
@@ -220,7 +223,7 @@ final class Agent: NSObject, NSApplicationDelegate {
         guard let s = sensor else { return }
         if abs(r.angle - (paceAngle ?? r.angle)) >= 1 { lastChange = r.time }
         paceAngle = r.angle
-        let busy = fold.phase != .armed || trying != nil || panel != nil || r.time - lastChange < 1.2
+        let busy = fold.phase != .armed || trying != nil || panel != nil || embed != nil || r.time - lastChange < 1.2
         s.want(busy ? LidSensor.fastest : Agent.restInterval(rest: fold.rest ?? r.angle, start: settings.startAngle))
     }
     private var paceAngle: Double?, lastChange = 0.0
@@ -652,7 +655,7 @@ final class Agent: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.panel = nil
-                self.addon.panelOpen = false
+                self.addon.panelOpen = self.embed != nil
                 self.log("[panel] closed")
                 if !self.settings.bool("governedNoteSeen") && self.addon.governed { self.settings.set("governedNoteSeen", true) }
                 if !self.settings.bool("closeNoteSeen") { self.settings.note("closeNoteSeen", true) }   // (the sidebar's "keeps running" note: said once; quietly, so no state goes out as the window closes)
@@ -663,6 +666,29 @@ final class Agent: NSObject, NSApplicationDelegate {
         panel = p
         addon.panelOpen = true
         sensor?.want(LidSensor.fastest)                   // (the window shows the lid live)
+    }
+
+    /// Tidewall's page shows Lidfall's live preview (at `socket`), or stopped showing it (nil): the embed process is
+    /// started or ended. It ends by itself too, when Tidewall closes the socket.
+    private func preview(_ socket: String?) {
+        if let e = embed, e.socket != socket { e.process.terminate(); embed = nil }
+        guard let socket, embed == nil else { return }
+        let p = Process()
+        p.executableURL = Bundle.main.executableURL
+        p.arguments = ["--embed", socket] + (Addon.isTestCopy ? ["-addonID", Addon.id] : []) + (UserDefaults.standard.bool(forKey: "offscreen") ? ["-offscreen", "YES"] : [])
+        p.terminationHandler = { [weak self, weak p] _ in
+            DispatchQueue.main.async {
+                guard let self, self.embed?.process === p else { return }
+                self.embed = nil
+                self.addon.panelOpen = self.panel != nil
+                self.log("[embed] ended")
+            }
+        }
+        do { try p.run() } catch { return log("[embed] couldn't start: \(error)") }
+        embed = (p, socket)
+        addon.panelOpen = true
+        sensor?.want(LidSensor.fastest)                   // (the preview follows the lid, as the window's does)
+        log("[embed] started for Tidewall's page")
     }
 
     /// Standalone with the power off and no icon, nothing needs Lidfall running: it quits once the panel closes.

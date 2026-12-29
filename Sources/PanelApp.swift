@@ -13,9 +13,27 @@ enum PanelApp {
         let host = PanelHost()
         app.delegate = host
         app.setActivationPolicy(host.offscreen ? .prohibited : .regular)
+        // (measuring the opening: `-holdStart <s>` waits here, registered but with nothing made yet, so a recorder can
+        // attach before the window exists; the times then count from the end of the wait)
+        let hold = UserDefaults.standard.double(forKey: "holdStart")
+        if hold > 0 { Thread.sleep(forTimeInterval: hold); Opening.start = CACurrentMediaTime() }
         app.run()
         exit(0)
     }
+}
+
+/// How long the window takes to open, for `-verbose` and the checks: each step's time since the process started (the
+/// kernel's start time, so it counts from the moment it was asked for), in the log as `[open] +123 ms …`.
+enum Opening {
+    static var start: Double = {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.size
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return CACurrentMediaTime() }
+        let tv = info.kp_proc.p_un.__p_starttime
+        return CACurrentMediaTime() - (Date().timeIntervalSince1970 - (Double(tv.tv_sec) + Double(tv.tv_usec) / 1e6))
+    }()
+    static func ms(_ t: Double = CACurrentMediaTime()) -> Int { Int(((t - start) * 1000).rounded()) }
+    static func mark(_ what: String, at t: Double = CACurrentMediaTime()) { Addon.log("[open] +\(ms(t)) ms \(what)") }
 }
 
 final class PanelHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -28,6 +46,7 @@ final class PanelHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static let size = CGSize(width: 1040, height: 700)
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        Opening.mark("launched")
         model.tidewallInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "app.tidewall") != nil
         model.onClose = { [weak self] in self?.window.performClose(nil) }
         let dn = DistributedNotificationCenter.default()
@@ -58,6 +77,7 @@ final class PanelHost: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        Opening.mark("window ordered in")
     }
 
     @objc private func asked(_ n: Notification) {

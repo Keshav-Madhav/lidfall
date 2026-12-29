@@ -268,3 +268,84 @@ extension Check {
         }
     }
 }
+
+extension Check {
+    /// `opening <folder> new|old <ready ms> [first angle]`: the window's first 1.8 s as it opens, a frame each 60 ms from
+    /// the moment it's ordered in, drawn off screen from the real window and scene: `new`, as it opens now (the poster from
+    /// the first frame, the live scene from `ready` on, the demo starting from its beginning); `old`, as 1.0.0 opened (an
+    /// empty stage until `ready`, then the MacBook fading in over 0.3 s at wherever the demo's clock had got to, `first
+    /// angle`). The times are what the window measured (`[open]` in its log, -verbose).
+    static func opening(_ args: [String]) throws {
+        guard args.count >= 3, let ready = Double(args[2]) else { throw Failure("usage: --check opening <folder> new|old|at <ready ms or angle> [first angle]") }
+        let dir = URL(fileURLWithPath: args[0], isDirectory: true), old = args[1] == "old", first = Double(args.count > 3 ? args[3] : "") ?? 68
+        // (`at <angle>`: one frame, the window with its lid at that angle, for comparing with Tidewall's live preview; the
+        // settings from -shotStart, -shotStrength, -shotShadow when given)
+        let single = args[1] == "at" ? ready : nil
+        let d = UserDefaults.standard
+        let start = d.double(forKey: "shotStart") > 0 ? d.double(forKey: "shotStart") : 90
+        let look = Look(strength: d.object(forKey: "shotStrength") != nil ? d.double(forKey: "shotStrength") : 0.5, softness: 0.65,
+                        shadow: d.object(forKey: "shotShadow") != nil ? d.double(forKey: "shotShadow") : 0.65)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let app = ShotApp.shared
+        app.setActivationPolicy(.accessory)
+        let thumbs = Thumbnails.make(width: 248, height: 162, progress: 0.42)
+        let r = try Renderer(), px: CGFloat = 2
+        let size = CGSize(width: Scene.pointSize.width * px, height: Scene.pointSize.height * px), (dw, dh) = Scene.screenPixels(size)
+        guard let desk = Wallpaper.desktop(dw, dh) else { throw Failure("no desktop") }
+        let scene = try Scene(renderer: r, size: size, desktop: desk)
+        // the old demo's clock: whatever it had got to when the scene was ready, here the phase that put the lid at `first`
+        let phase = stride(from: 0.0, to: LidMotion.cycle, by: 0.001).first { abs(LidMotion.loopAngle($0) - first) < 0.3 && LidMotion.loopAngle($0 + 0.01) < LidMotion.loopAngle($0) } ?? 0
+        func faded(_ img: CGImage?, _ a: Double) -> CGImage? {
+            guard let img, a < 1 else { return img }
+            let c = CGContext(data: nil, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: 0, space: Paint.srgb,
+                              bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)!
+            c.setAlpha(max(0, a)); c.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+            return c.makeImage()
+        }
+        let blank = faded(scene.image(angle: LidMotion.top, effect: .card, start: start, look: look), 0)
+        for (i, ms) in (single != nil ? [0.0] : Array(stride(from: 0.0, through: 1800, by: 60))).enumerated() {
+            let t = ms / 1000, live = ms >= ready
+            var angle = LidMotion.top, still: CGImage?
+            if let single {
+                angle = single
+                still = scene.image(angle: angle, effect: .card, start: start, look: look)
+            } else if old {
+                if live { angle = LidMotion.loopAngle(phase + t - ready / 1000); still = faded(scene.image(angle: angle, effect: .card, start: start, look: look), (t - ready / 1000) / 0.3) }
+                else { still = blank }
+            } else {
+                angle = live ? LidMotion.loopAngle(t - ready / 1000) : LidMotion.top
+                still = scene.image(angle: angle, effect: .card, start: start, look: look)
+            }
+            let m = PanelModel()
+            m.pretend = true
+            m.angle = 112
+            m.connected = true
+            m.login = nil
+            m.thumbnails = thumbs
+            (m.startAngle, m.strength, m.shadow) = (start, look.strength, look.shadow)
+            UserDefaults.standard.set(old && !live ? LidMotion.top : angle, forKey: "shotAngle")
+            m.still = still
+            let wsize = PanelHost.size
+            let host = NSHostingView(rootView: SettingsView(m: m, height: wsize.height).environment(\.controlActiveState, .key))
+            let back = Backing(frame: NSRect(origin: .zero, size: wsize))
+            back.dark = true
+            host.frame = back.bounds
+            back.addSubview(host)
+            let w = ShotWindow(contentRect: NSRect(x: -20000, y: -20000, width: wsize.width, height: wsize.height), styleMask: .borderless, backing: .buffered, defer: false)
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.contentView = back
+            back.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(wsize.width * px), pixelsHigh: Int(wsize.height * px), bitsPerSample: 8,
+                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            rep.size = wsize
+            NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance { back.cacheDisplay(in: back.bounds, to: rep) }
+            w.close()
+            try rep.representation(using: .png, properties: [:])!.write(to: dir.appendingPathComponent(single != nil ? String(format: "at-%03.0f.png", angle) : String(format: "f%02d-%04.0fms.png", i, ms)))
+        }
+        UserDefaults.standard.removeObject(forKey: "shotAngle")
+        say(true, "opening (\(old ? "1.0.0" : "now")): 31 frames in \(dir.path)")
+    }
+}

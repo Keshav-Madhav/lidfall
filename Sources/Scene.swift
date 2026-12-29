@@ -245,6 +245,39 @@ final class Scene {
         return (0..<hull.count).allSatisfy { cross(hull[$0], hull[($0 + 1) % hull.count], p) >= -0.5 }
     }
 
+    // MARK: dragging the lid
+
+    /// A point of the lid (its own frame: x across from its middle, y up from its bottom end, z out of the glass) with
+    /// the lid at `angle` and the MacBook turned as it is now, in points of the preview from its top left.
+    func lidOnScreen(_ x: Double, _ y: Double, _ z: Double = -MacBookModel.Dim.lidT / 2, angle: Double) -> CGPoint {
+        let k = Double(view.size.width / Scene.pointSize.width)
+        let w = MacBookModel.lidPoint(x, y, z, angle: angle), t = model.stand.simdTransform * SIMD4<Float>(Float(w.x), Float(w.y), Float(w.z), 1)
+        let q = view.project(SIMD3(Double(t.x), Double(t.y), Double(t.z)))
+        return CGPoint(x: q.x / k, y: q.y / k)
+    }
+
+    /// Where a point of the preview (points from its top left) meets the lid at `angle`, on its middle plane, in the lid's
+    /// own frame (kept on the lid: a point just off its outline, still inside onLid's, takes the nearest edge).
+    func lidSpot(_ p: CGPoint, angle: Double) -> SIMD2<Double> {
+        let D = MacBookModel.Dim.self, v = view, k = Double(v.size.width / Scene.pointSize.width)
+        let f = simd_normalize(v.target - v.eye), r = simd_normalize(simd_cross(f, SIMD3(0, 1, 0))), u = simd_cross(r, f)
+        let focal = Double(v.size.height) / 2 / tan(v.fov * .pi / 360)
+        let d = f + r * ((Double(p.x) * k - Double(v.size.width) / 2) / focal) + u * ((Double(v.size.height) / 2 - Double(p.y) * k) / focal)
+        // the ray in the MacBook's own frame (the turntable turns it under the camera)
+        let inv = model.stand.simdTransform.inverse
+        let o4 = inv * SIMD4<Float>(Float(v.eye.x), Float(v.eye.y), Float(v.eye.z), 1), d4 = inv * SIMD4<Float>(Float(d.x), Float(d.y), Float(d.z), 0)
+        let o = SIMD3<Double>(Double(o4.x), Double(o4.y), Double(o4.z)), dir = SIMD3<Double>(Double(d4.x), Double(d4.y), Double(d4.z))
+        let t = angle * .pi / 180, L = SIMD3(0, sin(t), cos(t)), N = SIMD3(0, -cos(t), sin(t))
+        let c = MacBookModel.lidPoint(0, 0, -D.lidT / 2, angle: angle), den = simd_dot(dir, N)
+        guard abs(den) > 1e-9 else { return SIMD2(0, D.lidLen) }
+        let hit = o + dir * (simd_dot(c - o, N) / den)
+        return SIMD2(min(D.width / 2, max(-D.width / 2, hit.x)), min(D.lidLen, max(0, simd_dot(hit - c, L))))
+    }
+
+    /// The arc a point of the lid (x, y in its own frame) draws on screen as the lid goes through all a drag reaches, as
+    /// the camera sees it now: what a drag on the lid follows (LidArc).
+    func lidArc(x: Double, y: Double, from a0: Double) -> LidArc { LidArc(self, x: x, y: y, from: a0) }
+
     /// Draws one frame off screen and waits (when the scene is made: SceneKit compiles its shaders and prepares the
     /// room's light on its first frame, so the window's first frame on screen is quick).
     func warm() {
@@ -295,6 +328,14 @@ final class Scene {
     }
     private static var guideKept: (start: Double, size: CGSize, guide: (outline: [CGPoint], corner: CGPoint))?
 
+    /// A texture a frame can be drawn into and read back from (`size`, `Scene.format`): the poster's.
+    func readableTarget() -> MTLTexture? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Scene.format, width: Int(size.width), height: Int(size.height), mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .shared
+        return device.makeTexture(descriptor: d)
+    }
+
     /// A still of the scene, read back (the checks and critics): `size`, sRGB, premultiplied.
     func image(angle: Double, effect: Effect, start: Double, look: Look = Look()) -> CGImage? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Scene.format, width: Int(size.width), height: Int(size.height), mipmapped: false)
@@ -323,4 +364,96 @@ enum Paint {
 
 extension simd_float4x4 {
     init(translation t: SIMD3<Float>) { self = matrix_identity_float4x4; columns.3 = SIMD4(t.x, t.y, t.z, 1) }
+}
+
+/// A drag on the lid: the point pressed follows the pointer along its arc on screen, as the camera sees it, from any
+/// side. The arc is the point's place every half degree from `LidMotion.dragBottom` to `dragTop`; the lid goes to the
+/// angle whose place is nearest the pointer. Where the arc turns back on screen (its edge seen end-on, from the front or
+/// the back) one place can be two angles: the arc is cut there into stretches that each go one way, the drag keeps to
+/// its stretch, and it moves on to the next only through the turn they share (the lid never jumps) when the pointer is
+/// clearly nearer that one. A press right at a turn takes the stretch the pointer heads toward (where the lid's edge
+/// goes over the next 30°), or, if neither is plainly it, down closes the lid and up opens it.
+struct LidArc {
+    let angles: [Double], points: [CGPoint]
+    /// Each stretch, as a range of `angles`' indices (neighbours share their end).
+    let stretches: [ClosedRange<Int>]
+    private(set) var stretch: Int?
+    private let start: CGPoint, a0: Double
+    /// The turn the press is at (an index of `angles`), if it's within 6° of one.
+    private let turn: Int?
+
+    init(_ s: Scene, x: Double, y: Double, from a0: Double) {
+        let lo = LidMotion.dragBottom, hi = LidMotion.dragTop
+        angles = Array(stride(from: lo, through: hi, by: 0.5))
+        points = angles.map { s.lidOnScreen(x, y, angle: $0) }
+        start = s.lidOnScreen(x, y, angle: a0)
+        self.a0 = a0
+        // the turns: where the arc's speed on screen dips to a fraction of its usual (its edge end-on) and the way it
+        // goes turns back across the dip
+        let speed = zip(points, points.dropFirst()).map { hypot(Double($1.x - $0.x), Double($1.y - $0.y)) }
+        let usual = speed.sorted()[speed.count / 2]
+        var cuts: [Int] = []
+        var i = 1
+        while i < speed.count - 1 {
+            if speed[i] < usual * 0.35, speed[i] <= speed[i - 1], speed[i] <= speed[i + 1] {
+                // the way in and out, a few steps either side
+                let a = max(0, i - 6), b = min(points.count - 1, i + 7)
+                let din = CGVector(dx: points[i].x - points[a].x, dy: points[i].y - points[a].y), dout = CGVector(dx: points[b].x - points[i + 1].x, dy: points[b].y - points[i + 1].y)
+                if din.dx * dout.dx + din.dy * dout.dy < 0 { cuts.append(i); i += 6; continue }
+            }
+            i += 1
+        }
+        var st: [ClosedRange<Int>] = [], from = 0
+        for c in cuts { st.append(from...c); from = c }
+        st.append(from...(points.count - 1))
+        stretches = st
+        // the stretch the press is on, unless it's at a turn (within 6°): the pointer's way then decides
+        let k = min(max(Int(((a0 - lo) / 0.5).rounded()), 0), points.count - 1), angles = angles
+        turn = cuts.filter { abs(angles[$0] - a0) < 6 }.min { abs(angles[$0] - a0) < abs(angles[$1] - a0) }
+        stretch = turn != nil ? nil : st.firstIndex { $0.contains(k) }
+    }
+
+    /// The lid's angle for the pointer at `p` (its point's target: where it was pressed, moved as the pointer has).
+    mutating func angle(toward target: CGPoint) -> Double {
+        if stretch == nil {
+            let moved = CGVector(dx: target.x - start.x, dy: target.y - start.y), len = hypot(moved.dx, moved.dy)
+            guard len >= 4 else { return a0 }
+            // where the lid's edge goes over the next 30° each way from the press, against where the pointer went
+            func heading(_ to: Double) -> Double {
+                let i = min(points.count - 1, max(0, Int(((to - LidMotion.dragBottom) / 0.5).rounded())))
+                let d = CGVector(dx: points[i].x - start.x, dy: points[i].y - start.y), l = hypot(d.dx, d.dy)
+                return l < 1 ? -1 : (d.dx * moved.dx + d.dy * moved.dy) / (l * len)
+            }
+            let closing = heading(a0 - 30), opening = heading(a0 + 30)
+            let shut = max(closing, opening) < 0.3 || abs(closing - opening) < 0.08 ? moved.dy > 0 : closing > opening
+            // (the stretch on that side of the turn: the one that ends there, or the one that starts there)
+            let c = turn ?? 0
+            stretch = shut ? (stretches.firstIndex { $0.upperBound == c } ?? 0) : (stretches.firstIndex { $0.lowerBound == c } ?? stretches.count - 1)
+        }
+        guard var s = stretch else { return a0 }
+        var best = nearest(target, in: stretches[s])
+        // on to the next stretch through the turn they share, when the pointer is clearly nearer it
+        for n in [s - 1, s + 1] where stretches.indices.contains(n) {
+            let shared = n < s ? stretches[s].lowerBound : stretches[s].upperBound
+            guard abs(best.index - Double(shared)) < 1.01 else { continue }
+            let other = nearest(target, in: stretches[n])
+            if other.distance < best.distance - 4 { s = n; best = other }
+        }
+        stretch = s
+        return LidMotion.dragBottom + best.index * 0.5
+    }
+
+    /// The nearest place to `p` on the stretch `r`: its (fractional) index and how far it is.
+    private func nearest(_ p: CGPoint, in r: ClosedRange<Int>) -> (index: Double, distance: Double) {
+        var best = (index: Double(r.lowerBound), distance: Double.infinity)
+        guard r.count > 1 else { return (Double(r.lowerBound), hypot(Double(p.x - points[r.lowerBound].x), Double(p.y - points[r.lowerBound].y))) }
+        for i in r.lowerBound..<r.upperBound {
+            let a = points[i], b = points[i + 1]
+            let dx = Double(b.x - a.x), dy = Double(b.y - a.y), l2 = dx * dx + dy * dy
+            let t = l2 < 1e-9 ? 0 : min(1, max(0, (Double(p.x - a.x) * dx + Double(p.y - a.y) * dy) / l2))
+            let d = hypot(Double(p.x - a.x) - dx * t, Double(p.y - a.y) - dy * t)
+            if d < best.distance { best = (Double(i) + t, d) }
+        }
+        return best
+    }
 }

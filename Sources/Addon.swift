@@ -9,6 +9,8 @@ import Foundation
 /// - `app.tidewall.addon.action` {id, action, anchor?}: open (the panel, dropped from `anchor`), try, checkUpdate, quit.
 /// - `app.tidewall.addon.state` {id, pid, version, values, menuHidden}: at launch, after every change, per hello.
 /// - `app.tidewall.addon.request` {id, request: "openPanel"}: opened again while Tidewall's menu carries it.
+/// - `app.tidewall.addon.preview` {id, socket} or {id, stop: true}: Tidewall's page for Lidfall shows its live preview
+///   (the manifest's `livePreview`): the agent starts `--embed <socket>` (Embed.swift), or ends it.
 ///
 /// The panel process talks to the agent the same way, on names of its own (`app.lidfall.set`, `.action`, `.state`):
 /// it sends a set and reads the state back, so there is one code path for every change. Nothing in any of these notices
@@ -31,6 +33,7 @@ final class Addon: NSObject {
         static let action = Notification.Name("app.tidewall.addon.action")
         static let state = Notification.Name("app.tidewall.addon.state")
         static let request = Notification.Name("app.tidewall.addon.request")
+        static let preview = Notification.Name("app.tidewall.addon.preview")
         // the panel's
         static let panelSet = Notification.Name("app.lidfall.set")
         static let panelAction = Notification.Name("app.lidfall.action")
@@ -45,6 +48,8 @@ final class Addon: NSObject {
     var onGoverned: (Bool) -> Void = { _ in }
     var onOpen: (CGRect?) -> Void = { _ in }
     var onAction: (String) -> Void = { _ in }
+    /// Tidewall's page wants the live preview drawn for it at this socket (nil: no longer).
+    var onPreview: (String?) -> Void = { _ in }
     /// The panel's extra state (permission, sensor, Tidewall), merged into its state message.
     var panelExtras: () -> [String: Any] = { [:] }
     /// A panel is open: its state goes out with every change.
@@ -69,7 +74,7 @@ final class Addon: NSObject {
     func start(following: (pid: pid_t, mode: String?)? = nil) {
         let d = DistributedNotificationCenter.default()
         // .deliverImmediately: notices are otherwise held back from an app that isn't active, and Lidfall never is
-        for (sel, name) in [(#selector(hello(_:)), Name.hello), (#selector(set(_:)), Name.set), (#selector(action(_:)), Name.action),
+        for (sel, name) in [(#selector(hello(_:)), Name.hello), (#selector(set(_:)), Name.set), (#selector(action(_:)), Name.action), (#selector(preview(_:)), Name.preview),
                             (#selector(panelSet(_:)), Name.panelSet), (#selector(panelAction(_:)), Name.panelAction)] {
             d.addObserver(self, selector: sel, name: name, object: nil, suspensionBehavior: .deliverImmediately)
         }
@@ -123,6 +128,17 @@ final class Addon: NSObject {
         Addon.log("[addon] action \(what)")
         if what == "open" { return onOpen(Addon.rect(info["anchor"])) }
         if Addon.actions.contains(what) { onAction(what) }
+    }
+
+    /// Only a socket of this user's, in a folder of this user's: anything else is no one's preview to draw.
+    @objc private func preview(_ n: Notification) {
+        guard let info = n.userInfo, info["id"] as? String == Addon.id else { return }
+        if info["stop"] as? Bool == true { Addon.log("[addon] preview: stop"); return onPreview(nil) }
+        var st = stat()
+        guard let path = info["socket"] as? String, path.hasPrefix("/"), path.utf8.count < 104, lstat(path, &st) == 0,
+              st.st_mode & S_IFMT == S_IFSOCK, st.st_uid == getuid() else { return Addon.log("[addon] preview: not a socket of ours") }
+        Addon.log("[addon] preview at \(path)")
+        onPreview(path)
     }
 
     // MARK: from the panel

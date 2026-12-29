@@ -415,89 +415,138 @@ private struct SoftButton2: ButtonStyle {
 }
 
 /// The preview: the 3D MacBook, from the front left, whose lid closes as its screen plays the effect. Its one angle readout says whose angle it is:
-/// the demo's, or your lid's while it follows it.
+/// the demo's, or your lid's while it follows it. Drawn from the StagePart pieces, which Tidewall's live preview of
+/// Lidfall (Embed) draws too, so the two look the same.
 private struct Stage: View {
     @ObservedObject var m: PanelModel
     @ObservedObject var driver: PreviewDriver
     @State private var over = false
     init(m: PanelModel) { self.m = m; driver = m.preview }
     var body: some View {
+        let st = StageState(m: m, driver: driver, over: over)
         ZStack(alignment: .topLeading) {
-            LinearGradient(colors: [Look2.card, Look2.stage], startPoint: .top, endPoint: .bottom)
-            // a soft light on the table under the MacBook, so its dark lid keeps its outline on the dark card (a near-black
-            // lid nearly vanished into it at low angles, to critics)
-            EllipticalGradient(colors: [Look2.pool, Look2.pool.opacity(0)], center: UnitPoint(x: 0.56, y: 0.62), startRadiusFraction: 0, endRadiusFraction: 0.55)
-                .allowsHitTesting(false)
+            StagePart.back
             // where the effect starts: a dashed lid, drawn under the MacBook, so where it's behind the lid the lid covers it;
             // in front of the lid (above the start) the part across the screen is drawn again, faintly, over it. Within a few
             // degrees of the lid the lid itself shows it. (It vanished above the start, then, drawn over the lid either
             // way, read as clutter across the screen, to critics.)
-            let shownAt = Double(m.pretend ? Int(m.stillAngle) : driver.shownAngle), front = shownAt > m.startAngle
-            // (from the three-quarter view only: turned round, it would sit at the wrong place over the MacBook)
-            let near = abs(shownAt - m.startAngle) < 6 || !(m.pretend || driver.atHome)
-            let g = Scene.guide(start: m.startAngle)
-            let dashes = Path { p in p.addLines(g.outline); p.closeSubpath() }
-                .stroke(Look2.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [5, 5]))
-            if !near { dashes.allowsHitTesting(false) }
+            if st.dashesUnder { StagePart.dashes(start: st.start).allowsHitTesting(false) }
             MacBookView(driver: driver, still: m.still).frame(width: Scene.pointSize.width, height: Scene.pointSize.height)
                 .accessibilityLabel("Preview of \(m.shown.rawValue): a MacBook closing its lid. Drag the lid to move it, drag around it to turn the MacBook, double-click to turn it back.")
-            dashes.opacity(near || !front ? 0 : 0.16).allowsHitTesting(false)
+            StagePart.dashes(start: st.start).opacity(st.dashesOver).allowsHitTesting(false)
             // its label, above the dashed lid's top edge and the real lid's, whichever is higher there (over the lid's edge
             // it was grey on black, to critics)
-            let at = Scene.labelSpot(start: m.startAngle, lid: shownAt)
-            if m.pretend || driver.atHome {
-            Text("Effect starts at \(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look2.accent)   // (the dashes' colour: in grey it read as the lid's own label, to critics)
-                .fixedSize().frame(width: 140, alignment: .leading)
-                .position(x: (at.x + 70).rounded(), y: at.y.rounded())     // (on whole points, so it's sharp at 1x)
-                .transition(.opacity)
+            if st.showLabel {
+                let at = st.labelCenter
+                StagePart.label(start: st.start).position(x: at.x, y: at.y)
+                    .transition(.opacity)
             }
             VStack(alignment: .leading) {
                 HStack(alignment: .top) {
                     Spacer()
-                    if following || !(m.pretend ? m.reduceMotion : driver.motion.reduced) {   // (holding still under Reduce Motion, a "Demo" angle said nothing)
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(following ? "Your lid" : "Demo").font(.system(size: 11, weight: .medium)).foregroundStyle(following ? Look2.accent : .secondary)
-                            Text("\(m.pretend ? Int(m.stillAngle) : driver.shownAngle)°").font(.system(size: 20, weight: .regular)).monospacedDigit()
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
+                    if st.showReadout { StagePart.readout(following: st.following, angle: st.shown) }
                 }
                 Spacer()
                 // one line at the foot, in the room kept below the MacBook: what it previews, Dusk standing in, or how to
                 // move it
                 HStack {
                     Spacer()
-                    if let foot {
-                        Label(foot.text, systemImage: foot.icon).font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(foot.tint ?? .primary)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Capsule().fill(Look2.card.opacity(0.94)).shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5))   // (no hairline stroke: it left stray lines at the ends, to critics)
-                            .transition(.opacity)
-                    }
+                    if let foot = st.foot { StagePart.foot(foot).transition(.opacity) }
                     Spacer()
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 11)
+            .padding(.horizontal, StagePart.pad).padding(.top, StagePart.pad).padding(.bottom, StagePart.footPad)
             .allowsHitTesting(false)
         }
         .frame(width: Scene.pointSize.width, height: Scene.pointSize.height)
         // off, the whole card steps back evenly, toward the page (a veil over the drawing alone turned the black MacBook
         // into see-through grey in light mode, to critics)
-        .overlay(Look2.card.opacity(m.enabled ? 0 : 0.45).allowsHitTesting(false))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
+        .overlay(StagePart.veil(on: !m.enabled).allowsHitTesting(false))
+        .clipShape(RoundedRectangle(cornerRadius: StagePart.radius, style: .continuous))
+        .overlay(StagePart.border)
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { over = h } }
     }
-    private var following: Bool { m.pretend ? m.shotFollowing : driver.motion.following }
-    /// One line at the stage's foot: what it previews, Dusk standing in, or (with the pointer over it) how to move it.
-    private var foot: (icon: String, text: String, tint: Color?)? {
-        if let h = m.hover, h != m.effect { return ("eye", "Previewing \(h.rawValue)", nil) }
-        if m.standIn { return ("moon.stars", "Dusk plays instead", nil) }
-        if following { return nil }                              // (the readout says "Your lid")
-        if driver.motion.holding && !m.pretend { return ("hand.draw", "Let go and the demo plays again", nil) }
-        if !m.pretend && !driver.atHome { return over ? ("arrow.uturn.backward", "Double-click to turn it back", nil) : nil }
-        return over ? ("hand.draw", "Drag the lid to tilt it, or anywhere else to turn the MacBook", nil) : nil
+}
+
+/// What the stage round the MacBook shows now, worked out once for the window's Stage and for Embed.
+struct StageState: Equatable {
+    var start: Double, shown: Int, atHome: Bool, following: Bool, readoutHidden: Bool
+    var foot: StagePart.Line?
+    init(m: PanelModel, driver: PreviewDriver, over: Bool) {
+        start = m.startAngle
+        shown = m.pretend ? Int(m.stillAngle) : driver.shownAngle
+        atHome = m.pretend || driver.atHome
+        following = m.pretend ? m.shotFollowing : driver.motion.following
+        readoutHidden = !following && (m.pretend ? m.reduceMotion : driver.motion.reduced)   // (holding still under Reduce Motion, a "Demo" angle said nothing)
+        foot = StageState.foot(m: m, driver: driver, over: over, following: following)
     }
+    var front: Bool { Double(shown) > start }
+    // (from the three-quarter view only: turned round, it would sit at the wrong place over the MacBook)
+    var near: Bool { abs(Double(shown) - start) < 6 || !atHome }
+    var dashesUnder: Bool { !near }
+    var dashesOver: Double { near || !front ? 0 : 0.16 }
+    var showLabel: Bool { atHome }
+    var showReadout: Bool { !readoutHidden }
+    /// The label's middle (on whole points, so it's sharp at 1x).
+    var labelCenter: CGPoint {
+        let at = Scene.labelSpot(start: start, lid: Double(shown))
+        return CGPoint(x: (at.x + 70).rounded(), y: at.y.rounded())
+    }
+
+    /// One line at the stage's foot: what it previews, Dusk standing in, or (with the pointer over it) how to move it.
+    static func foot(m: PanelModel, driver: PreviewDriver, over: Bool, following: Bool) -> StagePart.Line? {
+        if let h = m.hover, h != m.effect { return .init(icon: "eye", text: "Previewing \(h.rawValue)") }
+        if m.standIn { return .init(icon: "moon.stars", text: "Dusk plays instead") }
+        if following { return nil }                              // (the readout says "Your lid")
+        if driver.motion.holding && !m.pretend { return .init(icon: "hand.draw", text: "Let go and the demo plays again") }
+        if !m.pretend && !driver.atHome && driver.over != .lid { return over ? .init(icon: "arrow.uturn.backward", text: "Double-click to turn it back") : nil }
+        // (what a drag does from where the pointer is: the lid, or turning; the pointer's own shape says it too)
+        if !m.pretend && driver.over == .lid { return .init(icon: "hand.draw", text: "Drag the lid to close or open it") }
+        if !m.pretend && driver.over == .around { return .init(icon: "rotate.3d", text: "Drag here to turn the MacBook") }
+        return over ? .init(icon: "hand.draw", text: "Drag the lid to tilt it, or anywhere else to turn the MacBook") : nil
+    }
+}
+
+/// The stage's pieces, each drawn the one way the window and Embed both use.
+enum StagePart {
+    static let radius = 14.0, pad = 16.0, footPad = 11.0
+    struct Line: Equatable { var icon: String, text: String }
+
+    static var back: some View {
+        ZStack {
+            LinearGradient(colors: [Look2.card, Look2.stage], startPoint: .top, endPoint: .bottom)
+            // a soft light on the table under the MacBook, so its dark lid keeps its outline on the dark card (a near-black
+            // lid nearly vanished into it at low angles, to critics)
+            EllipticalGradient(colors: [Look2.pool, Look2.pool.opacity(0)], center: UnitPoint(x: 0.56, y: 0.62), startRadiusFraction: 0, endRadiusFraction: 0.55)
+                .allowsHitTesting(false)
+        }
+    }
+    static func dashes(start: Double) -> some View {
+        let g = Scene.guide(start: start)
+        return Path { p in p.addLines(g.outline); p.closeSubpath() }
+            .stroke(Look2.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [5, 5]))
+    }
+    static func label(start: Double) -> some View {
+        Text("Effect starts at \(Int(start.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look2.accent)   // (the dashes' colour: in grey it read as the lid's own label, to critics)
+            .fixedSize().frame(width: 140, alignment: .leading)
+    }
+    static func readout(following: Bool, angle: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(following ? "Your lid" : "Demo").font(.system(size: 11, weight: .medium)).foregroundStyle(following ? Look2.accent : .secondary)
+            // (room for three digits whatever the angle, the number beside "Demo": neither moves as it goes from 112° to 99°)
+            Text("888°").font(.system(size: 20, weight: .regular)).monospacedDigit().hidden()
+                .overlay(alignment: .leading) { Text("\(angle)°").font(.system(size: 20, weight: .regular)).monospacedDigit() }
+        }
+        .accessibilityElement(children: .combine)
+    }
+    static func foot(_ l: Line) -> some View {
+        Label(l.text, systemImage: l.icon).font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Capsule().fill(Look2.card.opacity(0.94)).shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5))   // (no hairline stroke: it left stray lines at the ends, to critics)
+    }
+    static func veil(on: Bool) -> some View { Look2.card.opacity(on ? 0.45 : 0) }
+    static var border: some View { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5) }
 }
 
 extension PanelModel { var stillAngle: Double { UserDefaults.standard.double(forKey: "shotAngle") > 0 ? UserDefaults.standard.double(forKey: "shotAngle") : 104 } }

@@ -31,6 +31,12 @@ import Metal
 ///   scene let go) and shown again, at 2x or 1x, against gates; with `n`, hidden and shown `n` times more.
 /// - `scenediff <out> [<ref>]`: the window's MacBook drawn every way it can be seen; with <ref>, compared with an
 ///   earlier build's pictures value by value (the proof a change draws the same).
+/// - `embed [folder]`: Tidewall's live preview of Lidfall, from a pretend Tidewall: hello, the poster at once, the demo,
+///   the lid dragged and the MacBook turned, hidden and shown again without a jump, the page's appearance, the end.
+/// - `liddrag [folder]`: dragging the lid from every side and height the MacBook turns to: the point pressed follows the
+///   pointer along the lid's arc as the camera sees it; with a folder, pictures of each drag.
+/// - `opening <folder> new|old <ready ms> [angle]`: the window's first 1.8 s as it opens, now and as 1.0.0 opened, a
+///   frame each 60 ms, drawn off screen (for critics: the MacBook there at once, or late and somewhere else).
 /// A check fails with a FAIL line and a non-zero exit; SKIP says it couldn't run here and isn't a failure; WARN is a
 /// timing, CPU or GPU gate missed where it isn't one (a release run, a loaded Mac, Low Power Mode: `soft`).
 enum Check {
@@ -60,7 +66,7 @@ enum Check {
     static func note(_ s: String) { print("     ", s); fflush(stdout) }
 
     /// What draws needs a Metal device. Every Apple-silicon Mac has one; a CI runner's virtual machine may not.
-    private static let drawing: Set<String> = ["effects", "passthrough", "shots", "preview", "folds", "scene", "verify", "reel", "foldprobe", "tiles", "site", "model", "previewcost", "panelmem", "scenediff"]
+    private static let drawing: Set<String> = ["effects", "passthrough", "shots", "preview", "folds", "scene", "verify", "reel", "foldprobe", "tiles", "site", "model", "previewcost", "panelmem", "scenediff", "embed", "liddrag", "opening"]
 
     static func run(_ args: [String]) -> Int32 {
         if let d = Settings.scratch { UserDefaults.standard.removePersistentDomain(forName: d) }   // each check starts from the defaults
@@ -95,6 +101,9 @@ enum Check {
             case "previewcost": try previewCost()
             case "panelmem": try panelMem(rest)
             case "scenediff": try sceneDiff(rest)
+            case "embed": try embed(rest)
+            case "opening": try opening(rest)
+            case "liddrag": try lidDrag(rest)
             case "model": try model(rest)
             default: print("motion | effects | passthrough | manifest | addon | shots | update | resident | panel | sensor | preview | lidlog | stills | stream"); return 2
             }

@@ -318,6 +318,10 @@ extension Check {
             let bytes = (try? FileManager.default.attributesOfItem(atPath: pic.path)[.size] as? Int) ?? 0
             say(w >= 1100 && w <= 1300 && h >= 680 && h <= 820 && bytes < 300_000, "preview \(name): \(w)×\(h), \(bytes / 1000) KB")
         } else { say(false, "the manifest's preview is in the bundle") }
+        let live = m["livePreview"] as? [String: Any]
+        say(live?["width"] as? Int == Int(Scene.pointSize.width) && live?["height"] as? Int == Int(Scene.pointSize.height) && !((live?["label"] as? String) ?? "").isEmpty
+            && !((live?["hint"] as? String) ?? "").isEmpty && live?["caption"] as? String == "effect" && live?["controls"] as? [String] == ["strength", "softness", "shadow"],
+            "livePreview: \(Int(Scene.pointSize.width))×\(Int(Scene.pointSize.height)), the window's stage (Embed draws it for Tidewall), with a label, a hint, the effect as its caption and its look beside it")
         let power = m["power"] as? [String: Any] ?? [:]
         var items: [[String: Any]] = [power.merging(["type": "toggle", "label": m["name"] ?? ""]) { a, _ in a }]
         for sec in m["sections"] as? [[String: Any]] ?? [] {
@@ -353,6 +357,11 @@ extension Check {
                 let words = raw.map { ($0 as? String) ?? (($0 as? [String: Any])?["label"] as? String) ?? "?" }
                 check(type == "choice" && values == options, "\(key): a choice of \(options.joined(separator: ", ")) (is \(values.joined(separator: ", ")))")
                 check(words == (f.words ?? options), "\(key): its choices read \((f.words ?? options).joined(separator: ", "))")
+                if key == "effect" {           // (each effect's line beside Tidewall's live preview: the window's own words)
+                    let helps = raw.map { ($0 as? [String: Any])?["help"] as? String ?? "" }
+                    check(helps == options.map { o in Effect(rawValue: o).map { $0.about + ($0.needsDesktop ? " Uses Screen Recording." : " No permission needed.") } ?? "?" },
+                          "effect: each option's help is its lines in the window (what it does, what it needs)")
+                }
                 check(d as? String == Settings.defaults[key] as? String && s.wire(key) as? String == d as? String, "\(key): default \(d ?? "none") is Settings' and the state's")
             case .slider(let r):
                 check(type == "slider" && number(it["min"]) == r.lowerBound && number(it["max"]) == r.upperBound && (number(it["step"]) ?? 0) > 0,

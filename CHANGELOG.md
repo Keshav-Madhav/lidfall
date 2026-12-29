@@ -2,6 +2,23 @@
 
 Each release's section is its notes on GitHub and in the update itself (`tools/release-local.sh` needs one).
 
+## [1.0.1]
+
+- **The window's MacBook is there the moment the window opens,** at the angle it rests at, and the demo starts from
+  there. Before, the preview stayed empty for up to a second or more, then the MacBook faded in at wherever the demo
+  had got to (often nearly shut) while the readout still said 112°. Now the window opens on a picture of its first
+  frame, kept from the last time it opened (and made in the background after an update), and the live MacBook takes
+  over with that same frame. Hidden behind other windows and shown again, it goes on from where it was.
+- **Dragging the lid follows your pointer from any side.** Turned round, the lid answered only to up and down, so from
+  the side or behind a drag barely moved it, or moved it the wrong way. Now the point you grab stays under the pointer
+  along the lid's arc as you see it: drag toward where the lid's edge goes as it closes and it closes, from the front,
+  the side or behind. The pointer says which drag you'll get: an open hand over the lid, turning arrows around it.
+- **Lidfall's preview in Tidewall.** With Tidewall 1.9.1, Lidfall's page in Tidewall's Settings shows the same live
+  MacBook as Lidfall's own window, playing your effect, with the effect, its strength, blur and shadow and Preview
+  Effect beside it; drag the lid or turn it there too. Lidfall draws it in a process of its own only while the page is
+  open and in sight.
+- The readout no longer shifts sideways as the angle goes from three digits to two.
+
 ## [1.0.0]
 
 The first release.
