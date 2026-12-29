@@ -424,8 +424,11 @@ extension Check {
         @objc private func heard(_ n: Notification) {
             if let i = n.userInfo as? [String: Any], i["id"] as? String == id { states.append(i) }
         }
-        func state(since: Int, within seconds: Double, _ ok: ([String: Any]) -> Bool = { _ in true }) -> [String: Any]? {
-            let end = Date().addingTimeInterval(seconds * Check.slack)
+        /// The first state since `since` that passes `ok`, waiting up to `seconds` (stretched by Check.slack where timing
+        /// only warns). `stretch: false` for a wait that must come back empty ("nothing arrives within 1 s"): stretched,
+        /// it would only catch the next ordinary state, and push every later step past the pretend Tidewall's hello.
+        func state(since: Int, within seconds: Double, stretch: Bool = true, _ ok: ([String: Any]) -> Bool = { _ in true }) -> [String: Any]? {
+            let end = Date().addingTimeInterval(seconds * (stretch ? Check.slack : 1))
             repeat {
                 if let s = states.dropFirst(since).first(where: ok) { return s }
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
@@ -514,26 +517,52 @@ extension Check {
             "the panel's own settings can't be set by Tidewall")
         n = ear.states.count
         set("softness", 0.9, to: "otherfall")
-        say(ear.state(since: n, within: 1) == nil && values(ear.states.last)["softness"] as? Double == 0.25, "a set for another add-on: not taken")
+        say(ear.state(since: n, within: 1, stretch: false) == nil && values(ear.states.last)["softness"] as? Double == 0.25, "a set for another add-on: not taken")
 
-        // opened again (SIGUSR1 stands in): it asks Tidewall for its anchor, and opens its panel from it
+        // opened again (SIGUSR1 stands in): it asks Tidewall for its anchor, and opens its panel from it. The agent waits
+        // 1 s for Tidewall's answer, then opens at the top right (as it should). On a busy Mac the notices can take longer
+        // than that: where timing only warns (`soft`), a lost race is closed and tried again, 3 times at most, and then is
+        // a WARN; that it asked, and that a panel opened, stay hard.
         let screen = NSScreen.screens[0], anchor = CGRect(x: screen.frame.midX - 15, y: screen.frame.maxY - 24, width: 30, height: 24)
-        var k = asks.states.count
-        kill(app.pid, SIGUSR1)
-        let asked = asks.state(since: k, within: 1.5)
-        say(asked?["request"] as? String == "openPanel" && Set(asked?.keys.map { $0 } ?? []) == ["id", "request"], "opened again while governed: it asks Tidewall for its anchor")
-        post(Addon.Name.action, ["id": id, "action": "open", "anchor": [anchor.minX, anchor.minY, anchor.width, anchor.height]])
-        say(app.wait(for: String(format: "[panel] opens under %.0f,%.0f,30,24", anchor.minX, anchor.minY), within: 2), "Tidewall answers with open and its anchor: the panel opens from it")
+        let under = String(format: "[panel] opens under %.0f,%.0f,30,24", anchor.minX, anchor.minY), topRight = "[panel] opens at the top right"
+        var askedOK = false, fromAnchor = false, opened = false, tries = 0
+        repeat {
+            tries += 1
+            let k = asks.states.count, u = app.count(under), t = app.count(topRight), c = app.count("[panel] closed")
+            kill(app.pid, SIGUSR1)
+            let asked = asks.state(since: k, within: 1.5)
+            askedOK = asked?["request"] as? String == "openPanel" && Set(asked?.keys.map { $0 } ?? []) == ["id", "request"]
+            if askedOK { post(Addon.Name.action, ["id": id, "action": "open", "anchor": [anchor.minX, anchor.minY, anchor.width, anchor.height]]) }
+            let end = Date().addingTimeInterval(2 * slack)
+            while Date() < end && app.count(under) == u && app.count(topRight) == t { wait(0.03) }
+            fromAnchor = app.count(under) > u
+            opened = fromAnchor || app.count(topRight) > t
+            if !fromAnchor && opened && relaxed != nil && tries < 3 {
+                post(Addon.Name.panelAction, ["id": id, "action": "closePanel"])
+                _ = app.wait(for: "[panel] closed", after: c, within: 5)
+                wait(0.5)
+                continue
+            }
+            break
+        } while true
+        say(askedOK, "opened again while governed: it asks Tidewall for its anchor")
+        if fromAnchor { say(true, "Tidewall answers with open and its anchor: the panel opens from it" + (tries > 1 ? " (try \(tries))" : "")) }
+        else {
+            say(opened, "…and a panel opens all the same (at the top right, when Tidewall's answer comes too late)")
+            soft(false, "Tidewall answers with open and its anchor: the panel opens from it (\(tries) tries: the answer came after the 1 s the agent waits)")
+        }
         let p0 = panelEar.states.count
         say(panelEar.state(since: p0 > 0 ? p0 - 1 : 0, within: 10) { $0["governed"] as? Bool == true } != nil, "the panel process says hello and the agent answers with the panel's state")
+        var closed = app.count("[panel] closed")
         post(Addon.Name.panelAction, ["id": id, "action": "closePanel"])
-        say(app.wait(for: "[panel] closed", within: 5), "the panel closes, and its process ends")
-        k = asks.states.count
+        say(app.wait(for: "[panel] closed", after: closed, within: 5), "the panel closes, and its process ends")
+        let k = asks.states.count, t = app.count(topRight)
         kill(app.pid, SIGUSR1)
-        say(asks.state(since: k, within: 1) != nil && app.wait(for: "[panel] opens at the top right", after: 0, within: 2.5),
+        say(asks.state(since: k, within: 1) != nil && app.wait(for: topRight, after: t, within: 2.5),
             "no answer within a second: it opens at the top right of the main screen")
+        closed = app.count("[panel] closed")
         post(Addon.Name.panelAction, ["id": id, "action": "closePanel"])
-        _ = app.wait(for: "[panel] closed", after: 1, within: 5)
+        _ = app.wait(for: "[panel] closed", after: closed, within: 5)
 
         // the panel's own setting goes through the panel's channel
         n = panelEar.states.count
@@ -560,7 +589,7 @@ extension Check {
         defer { if other.isRunning { other.terminate() } }
         n = ear.states.count
         hello(other.processIdentifier, nil)
-        say(ear.state(since: n, within: 1) == nil, "a hello from another Tidewall that doesn't name it: not for it")
+        say(ear.state(since: n, within: 1, stretch: false) == nil, "a hello from another Tidewall that doesn't name it: not for it")
         n = ear.states.count
         let t1 = Date()
         say(ear.state(since: n, within: 8) { $0["menuHidden"] as? Bool == false } != nil,
