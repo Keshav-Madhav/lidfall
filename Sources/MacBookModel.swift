@@ -314,7 +314,7 @@ final class MacBookModel {
         // (a lit panel's black is a breath lighter than the glass round it: with none, an effect's dark read as a wide
         // bezel, to critics)
         screen.emission.contents = NSColor(white: 0.022, alpha: 1)
-        screen.multiply.contents = tex(MacBookModel.screenMask(width: Int(4096 * detail)), srgb: false)
+        screen.multiply.contents = tex(MacBookModel.screenMask(width: Int(4096 * detail)), srgb: false, gray: true)
         MacBookModel.crisp(screen.multiply)
         screen.diffuse.mipFilter = .linear
         screen.diffuse.maxAnisotropy = 16
@@ -442,18 +442,26 @@ final class MacBookModel {
     /// blit encoder is ever made (the first one costs a process about 60 MB of driver memory).
     /// `mipmapped: false` for the pictures SceneKit drew without (no mipmap filter); `bilinear` for those it made
     /// mipmaps for itself, made as the GPU makes them (see below), so they look as they did.
-    private func tex(_ img: CGImage, srgb: Bool = true, mipmapped: Bool = true, bilinear: Bool = false) -> Any {
+    /// `gray`: a grey picture kept as one channel (a quarter of the memory), read back as grey (r, r, r, 1).
+    private func tex(_ img: CGImage, srgb: Bool = true, mipmapped: Bool = true, bilinear: Bool = false, gray: Bool = false) -> Any {
         guard detail < 1, let dev = MTLCreateSystemDefaultDevice() else { return img }
         let w = img.width, h = img.height
         let levels = mipmapped ? Int(log2(Double(max(w, h)))) + 1 : 1
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: srgb ? .rgba8Unorm_srgb : .rgba8Unorm, width: w, height: h, mipmapped: mipmapped)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: gray ? .r8Unorm : srgb ? .rgba8Unorm_srgb : .rgba8Unorm, width: w, height: h, mipmapped: mipmapped)
+        if gray { d.swizzle = MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .one) }
         d.usage = .shaderRead
         d.storageMode = .shared
         guard let t = dev.makeTexture(descriptor: d),
               let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let base = c.data else { return img }
         c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: base, bytesPerRow: w * 4)
+        func put(_ px: UnsafeRawPointer, _ lw: Int, _ lh: Int, _ level: Int) {
+            guard gray else { return t.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: level, withBytes: px, bytesPerRow: lw * 4) }
+            let rgba = px.assumingMemoryBound(to: UInt8.self)
+            let r = [UInt8](unsafeUninitializedCapacity: lw * lh) { b, n in for i in 0..<(lw * lh) { b[i] = rgba[i * 4] }; n = lw * lh }
+            t.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: level, withBytes: r, bytesPerRow: lw)
+        }
+        put(base, w, h, 0)
         // each level the average of 2 x 2 texels of the one above, in linear light for colour (as the GPU's own mipmaps
         // are: averaged as stored, thin lit legends came out dimmer)
         let toLinear: [Float] = (0..<256).map { let v = Float($0) / 255; return srgb ? (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)) : v }
@@ -479,7 +487,7 @@ final class MacBookModel {
                     if q == 3 { next[(y * lw + x) * 4 + q] = UInt8(max(0, min(255, (Float(a) * wa + Float(b) * wb + Float(c) * wc + Float(d) * wd).rounded()))); continue }
                     next[(y * lw + x) * 4 + q] = encode(toLinear[Int(a)] * wa + toLinear[Int(b)] * wb + toLinear[Int(c)] * wc + toLinear[Int(d)] * wd)
                 } } }
-                t.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: k, withBytes: next, bytesPerRow: lw * 4)
+                put(next, lw, lh, k)
                 (cur, cw, ch) = (next, lw, lh)
                 continue
             }
@@ -489,7 +497,7 @@ final class MacBookModel {
                 if q == 3 { next[(y * lw + x) * 4 + q] = UInt8((Int(a) + Int(b) + Int(c) + Int(d) + 2) / 4); continue }
                 next[(y * lw + x) * 4 + q] = encode((toLinear[Int(a)] + toLinear[Int(b)] + toLinear[Int(c)] + toLinear[Int(d)]) / 4)
             } } }
-            t.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: k, withBytes: next, bytesPerRow: lw * 4)
+            put(next, lw, lh, k)
             (cur, cw, ch) = (next, lw, lh)
         }
         return t
