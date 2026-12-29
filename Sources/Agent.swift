@@ -42,6 +42,9 @@ final class Agent: NSObject, NSApplicationDelegate {
     /// (a test copy that plays its folds itself, --check folds and foldprobe: the real lid, wherever it is, never starts
     /// one. With the lid resting at 87°, under the start angle, it started a second fold after every Try It.)
     static let ignoreLid = Addon.isTestCopy && UserDefaults.standard.bool(forKey: "ignoreLid")
+    /// (--check folds) a test copy that keeps its fold through a Space change: whoever uses this Mac may switch Spaces
+    /// while the check runs, and that must not cut a measured fold short. Never in a real copy.
+    static let ignoreSpaces = Addon.isTestCopy && UserDefaults.standard.bool(forKey: "ignoreSpaces")
     static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || (Addon.isTestCopy && UserDefaults.standard.bool(forKey: "testReduceMotion")) }
     private var log: (String) -> Void { Addon.log }
 
@@ -447,6 +450,7 @@ final class Agent: NSObject, NSApplicationDelegate {
         guard letGo.isEmpty else { return }
         let ws = NSWorkspace.shared.notificationCenter, nc = NotificationCenter.default, dc = DistributedNotificationCenter.default()
         let stop: (Notification) -> Void = { [weak self] n in
+            if Agent.ignoreSpaces && n.name == NSWorkspace.activeSpaceDidChangeNotification { self?.log("[fold] a Space change, kept (test copy)"); return }
             if self?.show != nil { self?.log("[fold] let go: \(n.name.rawValue)") }
             self?.fold.stop(at: Agent.now)
         }

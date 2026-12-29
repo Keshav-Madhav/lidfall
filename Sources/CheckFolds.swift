@@ -30,7 +30,8 @@ extension Check {
         defer { scrub(id) }
         let context = gpuContext()
         let hz = args.contains("120") ? "Display" : "60"
-        let a = try Copy(["-addonID", id, "-testDraw", "YES", "-testPictures", screen ? "screen" : "synthetic", "-enabled", "YES", "-smoothness", hz, "-ignoreLid", "YES"])
+        let a = try Copy(["-addonID", id, "-testDraw", "YES", "-testPictures", screen ? "screen" : "synthetic", "-enabled", "YES", "-smoothness", hz, "-ignoreLid", "YES",
+                             "-ignoreSpaces", "YES"])
         defer { a.quit() }
         guard a.wait(for: "[fold] armed", within: 8) else { return say(false, "the test copy arms") }
         wait(4)
@@ -47,17 +48,28 @@ extension Check {
         }
         RunLoop.main.add(sampler, forMode: .common)
         let plan: [(Effect, CaptureMode)] = Effect.allCases.map { ($0, .live) } + [(.ghost, .still), (.fold, .still)]
-        var played = 0
-        for (i, (e, mode)) in plan.enumerated() {
+        // The copy ignores Space changes (-ignoreSpaces: you switching Spaces while this runs must not count), and a fold
+        // the Mac still lets go of (a display change, the lock, sleep: Try It says "stopped") is played again, twice at most
+        var played = 0, again = 0
+        for (e, mode) in plan {
             post(Addon.Name.set, ["id": id, "key": "effect", "value": e.rawValue])
             post(Addon.Name.set, ["id": id, "key": "capture", "value": mode.rawValue])
             wait(0.3)
-            post(Addon.Name.panelAction, ["id": id, "action": "try"])
-            if a.wait(for: "[try] done", after: i, within: 9) { played += 1 }
+            for attempt in 0..<3 {
+                let done = a.count("[try] done"), stopped = a.count("[try] stopped")
+                post(Addon.Name.panelAction, ["id": id, "action": "try"])
+                let end = Date().addingTimeInterval(9 * slack)
+                while Date() < end && a.count("[try] done") == done && a.count("[try] stopped") == stopped { wait(0.03) }
+                if a.count("[try] done") > done { played += 1; break }
+                guard a.count("[try] stopped") > stopped, attempt < 2 else { break }
+                again += 1
+                wait(1.5)                                   // (back to armed before it plays again)
+            }
             wait(0.4)
         }
         let foldsEnd = CACurrentMediaTime() - t0
-        say(played == plan.count, "Try It played \(played) of \(plan.count) folds off screen (each effect live, then Ghost and Fold as stills)")
+        say(played == plan.count, "Try It played \(played) of \(plan.count) folds off screen (each effect live, then Ghost and Fold as stills)"
+            + (again > 0 ? "; \(again) let go by the Mac and played again" : ""))
         for line in a.lines("[fold] ").filter({ $0.contains(" Hz: first frame") || $0.contains("memory:") || $0.contains("let go:") }) { note(String(line.dropFirst(7))) }
         // the agent's own peak, as each fold measured it (footprint, as Activity Monitor counts it)
         let peaks = a.lines("[fold] memory: peak ").compactMap { l -> Double? in
@@ -81,7 +93,7 @@ extension Check {
         let own = peak - pretend
         say(own - context <= 110, String(format: "while folding: %.0f MB footprint at the peak (%.0f MB sampled from outside, %.0f MB resident), %.0f MB beyond the GPU context (gate 110; PLAN about 100 in all)",
                                               own, peakFoot - pretend, peakRSS, own - context))
-        say(hz != "60" || mean <= 5, String(format: "while folding at %@: %.1f%% of a core averaged over the folds, %.0f%% in the worst half second (gate 5%% at 60 Hz; PLAN 4%%)",
+        soft(hz != "60" || mean <= 5, String(format: "while folding at %@: %.1f%% of a core averaged over the folds, %.0f%% in the worst half second (gate 5%% at 60 Hz; PLAN 4%%)",
                                                 hz == "60" ? "60 Hz" : "the display's rate", mean, worst))
         sampler.invalidate()
         say(a.wait(for: "Metal released", after: 0, within: 10), "after the last fold the agent lets Metal go")
@@ -92,7 +104,7 @@ extension Check {
             let base = armed?.mb ?? 8.5
             say(after.mb <= 15.5 || after.mb - base <= 6.5, String(format: "3 s after letting go: %.1f MB footprint, %.1f MB over this run's armed %.1f MB, %.1f MB resident (gate 15.5 MB, or 6.5 MB over armed)",
                                                                   after.mb, after.mb - base, base, rss(a.pid) ?? 0))
-            say(after.core <= 0.1, String(format: "…and %.3f%% of a core", after.core))
+            soft(after.core <= 0.1, String(format: "…and %.3f%% of a core", after.core))
         }
     }
 }

@@ -120,11 +120,14 @@ itself.
 
     ./build.sh            # build/Lidfall.app, a development build
     tools/test.sh         # every offline check, on a release build and a development build
+    tools/release-local.sh 1.2.0 --dry-run   # what a release does, up to publishing it
 
 The checks (`Lidfall --check <name>`) need nobody at the Mac and show nothing on screen: a pretend lid drives the
 state machine, every effect is drawn off screen at the display's size against a 1 ms GPU budget, the first frame is
 compared with the desktop bit for bit, a pretend Tidewall talks to a test copy, the window is drawn off screen in light
-and dark, update signatures and the install helper are tried on copies, and the resting agent is measured.
+and dark, update signatures and the install helper are tried on copies, and the resting agent is measured. Timing,
+CPU and GPU gates are hard on a quiet Mac; in a release run (`--release-gate`), on a busy Mac or in Low Power Mode
+they only warn, so a release can be made on battery while the Mac does other work.
 `tools/make-icon.sh` redraws the icon, which is drawn in code (`tools/icon.swift`).
 
 ## Credits

@@ -396,7 +396,7 @@ extension Check {
         /// Waits until a line containing `text` appears after the `after`th line with that text.
         @discardableResult
         func wait(for text: String, after n: Int = 0, within seconds: Double) -> Bool {
-            let end = Date().addingTimeInterval(seconds)
+            let end = Date().addingTimeInterval(seconds * Check.slack)
             while Date() < end {
                 if said.components(separatedBy: "\n").filter({ $0.contains(text) }).count > n { return true }
                 RunLoop.main.run(until: Date().addingTimeInterval(0.03))
@@ -425,7 +425,7 @@ extension Check {
             if let i = n.userInfo as? [String: Any], i["id"] as? String == id { states.append(i) }
         }
         func state(since: Int, within seconds: Double, _ ok: ([String: Any]) -> Bool = { _ in true }) -> [String: Any]? {
-            let end = Date().addingTimeInterval(seconds)
+            let end = Date().addingTimeInterval(seconds * Check.slack)
             repeat {
                 if let s = states.dropFirst(since).first(where: ok) { return s }
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))

@@ -31,10 +31,32 @@ import Metal
 ///   scene let go) and shown again, at 2x or 1x, against gates; with `n`, hidden and shown `n` times more.
 /// - `scenediff <out> [<ref>]`: the window's MacBook drawn every way it can be seen; with <ref>, compared with an
 ///   earlier build's pictures value by value (the proof a change draws the same).
-/// A check fails with a FAIL line and a non-zero exit; SKIP says it couldn't run here and isn't a failure.
+/// A check fails with a FAIL line and a non-zero exit; SKIP says it couldn't run here and isn't a failure; WARN is a
+/// timing, CPU or GPU gate missed where it isn't one (a release run, a loaded Mac, Low Power Mode: `soft`).
 enum Check {
     static var fails = 0
     static func say(_ ok: Bool, _ what: String) { print(ok ? "PASS " : "FAIL ", what); fflush(stdout); if !ok { fails += 1 } }
+
+    /// A timing, CPU or GPU gate: what a loaded Mac, or one saving its battery, can miss with nothing wrong. It fails
+    /// only on a quiet Mac in a development run; in a release run (tools/test.sh --release-gate sets
+    /// LIDFALL_CHECK_RELEASE=1), with the 1-minute load over half the cores, or in Low Power Mode, a miss is a WARN line
+    /// with the value measured and the load, and never fails. Correctness (pictures, memory, the add-on contract,
+    /// signatures, settings) always goes through `say`.
+    static func soft(_ ok: Bool, _ what: String) {
+        guard !ok, let why = relaxed else { return say(ok, what) }
+        print("WARN ", what, "(not a gate here: \(why), load \(load))"); fflush(stdout)
+    }
+    /// Why timing gates only warn now, or nil when they're hard: see `soft`.
+    static var relaxed: String? {
+        if ProcessInfo.processInfo.environment["LIDFALL_CHECK_RELEASE"] == "1" { return "a release run" }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return "Low Power Mode" }
+        var l = [Double](repeating: 0, count: 3); getloadavg(&l, 3)
+        if l[0] > Double(ProcessInfo.processInfo.activeProcessorCount) / 2 { return "a loaded Mac" }
+        return nil
+    }
+    /// How much longer a wait for an answer may take when timing gates only warn (a loaded Mac answers late, not wrong):
+    /// Copy.wait and Ear.state stretch their windows by it.
+    static var slack: Double { relaxed == nil ? 1 : 4 }
     static func note(_ s: String) { print("     ", s); fflush(stdout) }
 
     /// What draws needs a Metal device. Every Apple-silicon Mac has one; a CI runner's virtual machine may not.
@@ -188,7 +210,7 @@ enum Check {
             } while (per.max() ?? 0) > 1.0 && tries < 3
             let med = median(per), worst = per.max() ?? 0
             worstAll = max(worstAll, worst)
-            say(worst <= 1.0, String(format: "%-6@ %.3f ms GPU per frame (median over progress 0.1 to 0.9, worst %.3f); live, with the chain rebuilt: %.3f ms%@",
+            soft(worst <= 1.0, String(format: "%-6@ %.3f ms GPU per frame (median over progress 0.1 to 0.9, worst %.3f); live, with the chain rebuilt: %.3f ms%@",
                                      e.rawValue as NSString, med, worst, worst + (e.needsDesktop ? chainMs : 0), tries > 1 ? " (\(tries) tries: the GPU was busy)" as NSString : ""))
             if sheetPath != nil {
                 for p in [0.2, 0.45, 0.7] {
@@ -197,7 +219,7 @@ enum Check {
                 }
             }
         }
-        say(worstAll <= 1.0, String(format: "every effect within 1 ms per frame at native size (worst %.3f ms)", worstAll))
+        soft(worstAll <= 1.0, String(format: "every effect within 1 ms per frame at native size (worst %.3f ms)", worstAll))
         if let sheetPath { try sheet(tiles, w, h, desktop: pixels(pb), to: sheetPath) }
     }
 
