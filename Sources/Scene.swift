@@ -247,7 +247,15 @@ final class Scene {
 
     /// Draws one frame off screen and waits (when the scene is made: SceneKit compiles its shaders and prepares the
     /// room's light on its first frame, so the window's first frame on screen is quick).
-    func warm() { _ = image(angle: LidMotion.top, effect: .card, start: 90) }
+    func warm() {
+        // (into a texture of the drawing's size and format, nothing read back)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Scene.format, width: Int(size.width), height: Int(size.height), mipmapped: false)
+        (d.usage, d.storageMode) = (.renderTarget, .private)
+        guard let t = device.makeTexture(descriptor: d), let b = renderer.queue.makeCommandBuffer() else { return }
+        draw(angle: LidMotion.top, effect: .card, start: 90, look: Look(), into: t, b)
+        b.commit()
+        b.waitUntilCompleted()
+    }
 
     /// The dashed lid where the effect starts, as the window draws it under the MacBook (it's behind the lid, so the
     /// MacBook covers it where it should): the lid face's outline at `start` degrees, and its top left corner, in points

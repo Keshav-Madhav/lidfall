@@ -207,7 +207,7 @@ final class MacBookModel {
         let root = scene.rootNode
         root.addChildNode(stand)
         let fine = detail >= 1
-        scene.lightingEnvironment.contents = MacBookModel.environment(width: fine ? 2048 : 1024)
+        scene.lightingEnvironment.contents = fine ? MacBookModel.environment(width: 2048) : MacBookModel.windowRoom.light
         scene.lightingEnvironment.intensity = 1.45
         // materials
         let aluRough = 0.3
@@ -314,7 +314,11 @@ final class MacBookModel {
         // (a lit panel's black is a breath lighter than the glass round it: with none, an effect's dark read as a wide
         // bezel, to critics)
         screen.emission.contents = NSColor(white: 0.022, alpha: 1)
-        screen.multiply.contents = tex(MacBookModel.screenMask(width: Int(4096 * detail)), srgb: false, gray: true)
+        screen.multiply.contents = fine ? MacBookModel.screenMask() : MacBookModel.windowMask ?? {
+            let t = tex(MacBookModel.screenMask(width: Int(4096 * detail)), srgb: false, gray: true)
+            MacBookModel.windowMask = t
+            return t
+        }()
         MacBookModel.crisp(screen.multiply)
         screen.diffuse.mipFilter = .linear
         screen.diffuse.maxAnisotropy = 16
@@ -331,7 +335,7 @@ final class MacBookModel {
         let sheen = SCNMaterial()
         sheen.lightingModel = .constant
         sheen.diffuse.contents = NSColor.black
-        sheen.reflective.contents = MacBookModel.glassEnvironment(width: fine ? 1024 : 512)
+        sheen.reflective.contents = fine ? MacBookModel.glassEnvironment(width: 1024) : MacBookModel.windowRoom.glass
         sheen.reflective.intensity = 0.36
         sheen.fresnelExponent = 0.5
         sheen.blendMode = .add
@@ -1093,6 +1097,14 @@ final class MacBookModel {
         for i in 0..<14 { let t = Double(i) / 13; layer(-4 + 5.5 * (1 - t), 0.11) }
         return c.makeImage()!
     }
+
+    /// The window's two pictures of the room, made once a process: its scene is made again each time the window is seen
+    /// after a while hidden, and SceneKit keeps the pictures it was given (a new pair each time grew the process by
+    /// about 2.5 MB a time); it also saves the 80 ms they take.
+    static let windowRoom = (light: environment(width: 1024), glass: glassEnvironment(width: 512))
+    /// The window's screen mask, made once a process too (drawn from a grey picture each time, the process grew by the
+    /// 2.7 MB of its colour-converted copy every time).
+    private static var windowMask: Any?
 
     /// What the lid's glass reflects: near black, a faint brighter sky above, and a soft diagonal sweep of light that
     /// crosses the screen at the angles the lid is usually open at.

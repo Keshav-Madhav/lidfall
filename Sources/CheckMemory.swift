@@ -11,13 +11,14 @@ extension Check {
         return (Double(vm.phys_footprint) / 1_048_576, Double(vm.ledger_phys_footprint_peak) / 1_048_576)
     }
 
-    /// `panelmem [1]`: the memory of the window's MacBook preview, driven as the window drives it (its driver ticking 60
-    /// times a second into a CAMetalLayer of the window's size, off screen; `1` as on a 1x display): made; opening (its
-    /// first 8 s: a first frame's GPU work keeps some memory for a few seconds); drawing (the demo, a drag on the lid,
-    /// turning it round and letting it coast, springing back); still under Reduce Motion; and hidden (the window behind
-    /// others: no ticks at all), then shown again. Each as this
-    /// process's footprint. (The GPU driver keeps about 74 MB for any process that has drawn in the last few seconds,
-    /// and lets it go some 6 s after its last frame: the still phases last 8 s.)
+    /// `panelmem [1|2] [n]`: the memory of the window's MacBook preview, driven as the window drives it (its driver
+    /// ticking 60 times a second into a CAMetalLayer of the window's size, off screen; `1` as on a 1x display): made;
+    /// opening (its first 8 s: a first frame's GPU work keeps some memory for a few seconds); drawing (the demo, a drag
+    /// on the lid, turning it round and letting it coast, springing back); still under Reduce Motion; and hidden (the
+    /// window behind others: no ticks at all, the scene let go), then shown again; with `n`, hidden and shown again `n`
+    /// times more, to see that nothing grows. Each as this process's footprint. (The GPU driver keeps about 74 MB for
+    /// any process that has drawn in the last few seconds, and lets it go some 6 s after its last frame: the still
+    /// phases last 8 s.)
     static func panelMem(_ args: [String]) throws {
         _ = NSApplication.shared
         let k: CGFloat = args.first == "1" ? 1 : 2
@@ -26,7 +27,7 @@ extension Check {
         driver.make(scale: k)
         let t0 = CACurrentMediaTime()
         while !driver.ready && CACurrentMediaTime() - t0 < 20 { wait(0.05) }
-        guard let scene = driver.scene else { throw Failure("the preview's scene wasn't made") }
+        guard let size = driver.scene?.size else { throw Failure("the preview's scene wasn't made") }       // (no reference kept)
         let made = footprints.now
         note(String(format: "%.0fx: %.0f MB before; the scene made and its first frame drawn in %.0f ms: %.0f MB", k, base, (CACurrentMediaTime() - t0) * 1000, made))
         let layer = CAMetalLayer()
@@ -35,18 +36,20 @@ extension Check {
         layer.framebufferOnly = true
         layer.maximumDrawableCount = 2
         layer.colorspace = Paint.srgb
-        layer.drawableSize = scene.size
+        layer.drawableSize = size
         var drawn = 0
         driver.onFrame = { _ in drawn += 1 }
         func run(_ name: String, _ secs: Double, ticking: Bool = true, _ step: @escaping (Double) -> Void = { _ in }) -> (high: Double, end: Double, frames: Int) {
             let start = CACurrentMediaTime(), d0 = drawn
             var high = footprints.now
-            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
+            // (each tick in an autorelease pool, as a display link's callback is in the app: the check never runs the
+            // application's own event loop, which drains it)
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in autoreleasepool {
                 let now = CACurrentMediaTime()
                 step(now - start)
                 if ticking { driver.tick(layer, now: now) }
                 high = max(high, footprints.now)
-            }
+            } }
             RunLoop.main.add(timer, forMode: .common)
             wait(secs)
             timer.invalidate()
@@ -75,9 +78,21 @@ extension Check {
         let reduced = run("Reduce Motion, still (8 s)", 8)
         driver.motion.reduced = false; driver.orbit.reduced = false
         _ = run("the demo again (2 s)", 2)
-        let hidden = run("hidden: no ticks (8 s)", 8, ticking: false)
-        let shown = run("shown again (3 s)", 3)
+        driver.hidden(true)
+        let hidden = run("hidden: no ticks, the scene let go after 2 s (8 s)", 8, ticking: false)
+        driver.hidden(false)
+        let shown = run("shown again: the scene made again (3 s)", 3)
         say(shown.frames > 60, "shown again, the preview draws again: \(shown.frames) frames in 3 s")
+        if args.count > 1, let n = Int(args[1]) {
+            var ends: [Double] = []
+            for i in 1...n {
+                driver.hidden(true)
+                ends.append(run("hidden again, \(i) of \(n) (8 s)", 8, ticking: false).end)
+                driver.hidden(false)
+                _ = run("shown again (2 s)", 2)
+            }
+            note("hidden, each time: " + ends.map { String(format: "%.0f MB", $0) }.joined(separator: ", "))
+        }
         note(String(format: "SUMMARY %.0fx: drawing up to %.0f MB (opening up to %.0f); still %.0f MB (Reduce Motion), %.0f MB (hidden); peak %.0f MB", k, drawing, opening.high, reduced.end, hidden.end, footprints.peak))
         driver.stop()
     }

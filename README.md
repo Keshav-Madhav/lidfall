@@ -94,7 +94,8 @@ same without Tidewall.
 - **The window** is a separate process that exists only while it's open. Its MacBook is a 3D model drawn by SceneKit
   at your display's own scale, with your effect drawn by Lidfall's own renderer onto its screen: about half a
   millisecond of GPU a frame, drawn only while its lid moves and the window can be seen, and not at all while the lid
-  holds still or under Reduce Motion.
+  holds still or under Reduce Motion. When you can't see the window for 2 s (behind others, minimised, on another
+  Space) it lets its MacBook go, and the window process drops to about 60 MB; it's made again as soon as you look.
 - **Updates** are checked by a short-lived process of their own, so the agent never loads the network stack.
 - **During a fold** one still at the display's own size makes the first frame match your desktop exactly. Live adds a
   ScreenCaptureKit stream at half size, at most 30 frames a second, only while folding and for a moment after. Frames

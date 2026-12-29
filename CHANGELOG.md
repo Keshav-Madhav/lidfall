@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The window keeps its memory down: about 210 MB while its MacBook moves, and when you can't see the window it lets
+  the MacBook go and keeps about 60 MB, making it again as soon as you look.
 - The window's MacBook is a 3D model of a 14-inch MacBook Pro, made to Apple's published size and seen from the front
   left: its lid moves with the demo, with your own lid and with a drag, and your effect plays on its screen. It is
   drawn only while something changes, sharp at 1x and 2x, never cut off at any angle.

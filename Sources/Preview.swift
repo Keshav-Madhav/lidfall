@@ -188,7 +188,10 @@ final class Orbit {
 
 /// Draws the preview MacBook into a CAMetalLayer on display ticks, only while the window can be seen and something
 /// changed (the lid moved, or the effect or its settings). The Scene is made off the main thread when the window opens,
-/// and its first frame drawn there too; until it's ready the card is simply empty and then fades in (no spinner).
+/// and its first frame drawn there too; until it's ready the card is simply empty and then fades in (no spinner). When
+/// the window can't be seen for 2 s (behind other windows, minimised, on another Space, the app hidden) the scene and
+/// its renderer are let go, and with them nearly all of the window's memory; they're made again the moment it can be
+/// seen, the layer showing its last frame meanwhile.
 final class PreviewDriver: ObservableObject {
     let motion = LidMotion()
     let orbit = Orbit()
@@ -206,8 +209,11 @@ final class PreviewDriver: ObservableObject {
     private var lastDrawn: (Double, Effect, Double)?
     private var lastView: (Double, Double, Double)?
     weak var view: PreviewView?
-    private let queue = DispatchQueue(label: "app.lidfall.scene", qos: .userInitiated)
+    /// (each block in a pool of its own: making the scene leaves a lot autoreleased, which a queue's thread otherwise keeps)
+    private let queue = DispatchQueue(label: "app.lidfall.scene", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private var making = false
+    /// The window can't be seen, and the scene is let go (or will be, `letGo` pending).
+    private var hiddenNow = false, letGo: DispatchWorkItem?, released = false
     /// (the checks) each frame's command buffer, before it's committed
     var onFrame: ((MTLCommandBuffer) -> Void)?
 
@@ -233,10 +239,34 @@ final class PreviewDriver: ObservableObject {
                 if k != self.scale { return self.make() }                // (the window changed displays meanwhile)
                 (self.renderer, self.scene) = (r, s)
                 self.lastView = nil
+                let again = self.ready && s != nil                       // (made again after being let go: no fade)
                 self.ready = s != nil
                 self.dirty = true
-                self.view?.sceneReady()
+                self.view?.sceneReady(again: again)
+                malloc_zone_pressure_relief(nil, 0)                      // (the pages making it used and freed, given back)
+                if self.hiddenNow { self.hidden(true) }                  // (hidden again while it was being made)
             }
+        }
+    }
+
+    /// The window can (`false`) or can't (`true`) be seen. Hidden for 2 s, the scene and its renderer are let go; seen
+    /// again, they're made again.
+    func hidden(_ h: Bool) {
+        hiddenNow = h
+        if h {
+            guard letGo == nil, scene != nil else { return }
+            let w = DispatchWorkItem { [weak self] in
+                guard let self, self.hiddenNow, self.scene != nil else { return }
+                (self.scene, self.renderer, self.letGo, self.released) = (nil, nil, nil, true)
+                malloc_zone_pressure_relief(nil, 0)                      // (and the pages it used given back)
+                Addon.log("[preview] hidden: the scene let go")
+            }
+            letGo = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: w)
+        } else {
+            letGo?.cancel()
+            letGo = nil
+            if released { released = false; make() }
         }
     }
 
@@ -261,7 +291,7 @@ final class PreviewDriver: ObservableObject {
         dirty = false
     }
 
-    func stop() { (scene, renderer) = (nil, nil) }
+    func stop() { letGo?.cancel(); (scene, renderer, letGo) = (nil, nil, nil) }
 }
 
 /// The view the preview draws into: a CAMetalLayer, with a display link that runs only while the window is on screen
@@ -291,14 +321,17 @@ final class PreviewView: NSView {
 
     override var isFlipped: Bool { true }
 
-    func sceneReady() {
+    /// `again`: made again after it was let go (the layer still shows its last frame: no fade).
+    func sceneReady(again: Bool = false) {
         guard let s = driver.scene else { return }
         metal.device = MTLCreateSystemDefaultDevice()
         metal.contentsScale = driver.scale
         metal.drawableSize = s.size
-        let fade = CABasicAnimation(keyPath: "opacity")
-        (fade.fromValue, fade.toValue, fade.duration) = (0, 1, 0.3)
-        metal.add(fade, forKey: "in")
+        if !again {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            (fade.fromValue, fade.toValue, fade.duration) = (0, 1, 0.3)
+            metal.add(fade, forKey: "in")
+        }
         metal.opacity = 1
         driver.tick(metal, now: CACurrentMediaTime())          // (one frame now, seen or not: never an empty stage)
         startLink()
@@ -330,7 +363,9 @@ final class PreviewView: NSView {
     }
 
     @objc private func occlusion() {
-        link?.isPaused = !(window?.occlusionState.contains(.visible) ?? false) || (window?.isMiniaturized ?? true)
+        let hidden = !(window?.occlusionState.contains(.visible) ?? false) || (window?.isMiniaturized ?? true)
+        link?.isPaused = hidden
+        driver.hidden(hidden)
     }
 
     @objc private func tick(_ l: CADisplayLink) {
