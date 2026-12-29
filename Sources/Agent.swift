@@ -209,7 +209,7 @@ final class Agent: NSObject, NSApplicationDelegate {
     private func feed(_ r: Reading) {
         fold.read(r)
         pace(r)
-        if fold.phase == .armed, let rest = fold.rest, r.angle <= rest - 1, r.angle < settings.startAngle + 25 { warm() }
+        if fold.phase == .armed, let rest = fold.rest, Agent.startsDown(r.angle, rest: rest, start: settings.startAngle, jitter: fold.rules.hysteresis) { warm() }
         show?.wake()
         schedule()
     }
@@ -230,6 +230,15 @@ final class Agent: NSObject, NSApplicationDelegate {
 
     static func restInterval(rest: Double, start: Double) -> Double {
         min(0.5, max(LidSensor.fastest, (rest - start - 3) / 80))
+    }
+
+    /// Whether a reading says the lid has started down, toward a fold (warm Metal now): it has dropped from where it rests
+    /// by the sensor's jitter or more, and it's near enough the start angle. (A drop of 1° was enough before 1.0.1: a lid
+    /// resting on a degree's edge reads 1° lower every few seconds, and each reading warmed Metal again, so after a fold
+    /// it kept Metal, some 25 MB, for as long as the lid stayed there. The fold machine itself takes such a change as
+    /// jitter, never motion; a fold starts at 3°.)
+    static func startsDown(_ angle: Double, rest: Double, start: Double, jitter: Double) -> Bool {
+        angle <= rest - jitter && angle < start + 25
     }
 
     /// The lid has started down: get the renderer (and the display, for a picture) ready before a fold can begin.

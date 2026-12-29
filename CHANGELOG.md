@@ -18,6 +18,10 @@ Each release's section is its notes on GitHub and in the update itself (`tools/r
   Effect beside it; drag the lid or turn it there too. Lidfall draws it in a process of its own only while the page is
   open and in sight.
 - The readout no longer shifts sideways as the angle goes from three digits to two.
+- **Back to its resting memory after a fold, wherever the lid rests.** With the lid resting on the edge between two
+  degrees, the sensor reads one degree lower every few seconds, and Lidfall took each of those as the lid starting down:
+  it got its graphics ready again and kept them, about 25 MB more (37 MB instead of 12), for as long as the lid stayed
+  there. It now waits for the lid to drop by more than the sensor's jitter (2°, still before a fold starts at 3°).
 
 ## [1.0.0]
 

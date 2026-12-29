@@ -80,6 +80,12 @@ extension Check {
     }
 
     static func motion() {
+        // the agent warms Metal as the lid starts down, never on the sensor's jitter (a lid resting at 107° reads 106° now
+        // and then: that kept Metal after a fold for as long as the lid stayed there)
+        let jitter = FoldRules().hysteresis
+        say(!Agent.startsDown(106, rest: 107, start: 90, jitter: jitter) && Agent.startsDown(105, rest: 107, start: 90, jitter: jitter)
+            && FoldRules().deadBand > jitter && !Agent.startsDown(118, rest: 125, start: 90, jitter: jitter),
+            "the lid reading 1° under where it rests is jitter, no warming; 2° under is the start down, warmed before a fold begins at 3°; far above the start angle, nothing")
         // a full fold: rest at 110, close to 20, hold, the desktop comes back
         let lid = Lid(at: 110)
         lid.hold(3)
