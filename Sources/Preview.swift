@@ -111,11 +111,89 @@ final class LidMotion {
     var holding: Bool { mode == .drag || mode == .hold }
 }
 
+/// Where the preview's camera is, round the MacBook: a drag away from the lid, a two-finger scroll or a pinch turns it
+/// (and lets it coast to a stop when a drag is let go with speed), a double-click springs it back to the three-quarter
+/// view. Kept apart from drawing, like LidMotion. Under Reduce Motion nothing coasts and the way back is instant.
+final class Orbit {
+    static let home = (azimuth: 34.0, elevation: 22.0)
+    /// Never under the table, never so high that the MacBook turns into a plan; round to either side and a little past,
+    /// never round the back (three rounds of critics found the lid's back and the hinge plainer than the front: turning
+    /// stops where the model is honest).
+    static let azimuths = -110.0...110.0, elevations = 5.0...50.0, zooms = 0.85...1.6
+    private(set) var azimuth = home.azimuth, elevation = home.elevation, zoom = 1.0
+    var reduced = false
+    private var dragging = false, lastMove = 0.0, last = 0.0
+    private var velocity = (azimuth: 0.0, elevation: 0.0)
+    private var back: (from: (Double, Double, Double), start: Double)?
+
+    /// Degrees a point of drag turns it.
+    static let perPoint = 0.45
+
+    func dragBegan(_ t: Double) { dragging = true; back = nil; velocity = (0, 0); lastMove = t }
+    /// `dx`, `dy`: points moved since the last call (right turns it to the right, down tips its top toward you).
+    func dragged(_ dx: Double, _ dy: Double, _ t: Double) {
+        let da = dx * Orbit.perPoint, de = dy * Orbit.perPoint * 0.7
+        turn(da, de)
+        let dt = max(1.0 / 240, t - lastMove)
+        velocity = (0.5 * velocity.azimuth + 0.5 * da / dt, 0.5 * velocity.elevation + 0.5 * de / dt)
+        lastMove = t
+    }
+    func dragEnded(_ t: Double) {
+        dragging = false
+        last = t
+        if reduced || t - lastMove > 0.06 { velocity = (0, 0) }             // (held still before letting go: no coast)
+    }
+    /// A two-finger scroll (the trackpad carries on with its own momentum) or a mouse wheel.
+    func scrolled(_ dx: Double, _ dy: Double) { back = nil; velocity = (0, 0); turn(dx * Orbit.perPoint * 0.6, dy * Orbit.perPoint * 0.45) }
+    func magnified(_ m: Double) { back = nil; zoom = min(Orbit.zooms.upperBound, max(Orbit.zooms.lowerBound, zoom * (1 + m))) }
+    func reset(_ t: Double) {
+        velocity = (0, 0)
+        if reduced { (azimuth, elevation, zoom, back) = (Orbit.home.azimuth, Orbit.home.elevation, 1, nil) } else { back = ((azimuth, elevation, zoom), t) }
+    }
+
+    private func turn(_ da: Double, _ de: Double) {
+        let a = azimuth + da
+        azimuth = min(Orbit.azimuths.upperBound, max(Orbit.azimuths.lowerBound, a))
+        if a != azimuth { velocity.azimuth = 0 }
+        let e = elevation + de
+        elevation = min(Orbit.elevations.upperBound, max(Orbit.elevations.lowerBound, e))
+        if e != elevation { velocity.elevation = 0 }
+    }
+
+    /// Moves on: a coast slows to a stop (half its speed every 0.18 s: a quick flick runs on 30° or 40°), the way back
+    /// eases home over 0.6 s.
+    func step(_ t: Double) {
+        let dt = min(0.05, max(0, t - last))
+        last = t
+        if let b = back {
+            let x = min(1, (t - b.start) / 0.6), e = 1 - pow(1 - x, 3)
+            azimuth = b.from.0 + (Orbit.home.azimuth - b.from.0) * e
+            elevation = b.from.1 + (Orbit.home.elevation - b.from.1) * e
+            zoom = b.from.2 + (1 - b.from.2) * e
+            if x >= 1 { back = nil; (azimuth, elevation, zoom) = (Orbit.home.azimuth, Orbit.home.elevation, 1) }
+            return
+        }
+        guard !dragging, velocity.azimuth != 0 || velocity.elevation != 0 else { return }
+        turn(velocity.azimuth * dt, velocity.elevation * dt)
+        let k = pow(0.5, dt / 0.18)
+        velocity = (velocity.azimuth * k, velocity.elevation * k)
+        if abs(velocity.azimuth) < 3 && abs(velocity.elevation) < 3 { velocity = (0, 0) }
+    }
+
+    /// At the three-quarter view, unzoomed.
+    var atHome: Bool {
+        abs(azimuth - Orbit.home.azimuth) < 0.5 && abs(elevation - Orbit.home.elevation) < 0.5 && abs(zoom - 1) < 0.005
+    }
+}
+
 /// Draws the preview MacBook into a CAMetalLayer on display ticks, only while the window can be seen and something
 /// changed (the lid moved, or the effect or its settings). The Scene is made off the main thread when the window opens,
 /// and its first frame drawn there too; until it's ready the card is simply empty and then fades in (no spinner).
 final class PreviewDriver: ObservableObject {
     let motion = LidMotion()
+    let orbit = Orbit()
+    /// The camera is at the three-quarter view (the window shows where the effect starts only from there).
+    @Published private(set) var atHome = true
     /// What the readout shows (whole degrees: it changes a few times a second, not 60).
     @Published private(set) var shownAngle = Int(LidMotion.top)
     @Published private(set) var ready = false
@@ -126,6 +204,7 @@ final class PreviewDriver: ObservableObject {
     private var renderer: Renderer?
     private var dirty = true
     private var lastDrawn: (Double, Effect, Double)?
+    private var lastView: (Double, Double, Double)?
     weak var view: PreviewView?
     private let queue = DispatchQueue(label: "app.lidfall.scene", qos: .userInitiated)
     private var making = false
@@ -144,7 +223,7 @@ final class PreviewDriver: ObservableObject {
         queue.async { [weak self] in
             let size = CGSize(width: Scene.pointSize.width * k, height: Scene.pointSize.height * k)
             let r = try? Renderer()
-            let (dw, dh) = Scene.screenPixels(size)
+            let (dw, dh) = Scene.screenPixels(Scene.view(size), scale: 1.4)    // (room to zoom in a little and stay sharp)
             let s = r.flatMap { r in Wallpaper.desktop(dw, dh).flatMap { try? Scene(renderer: r, size: size, desktop: $0) } }
             s?.warm()
             DispatchQueue.main.async {
@@ -153,6 +232,7 @@ final class PreviewDriver: ObservableObject {
                 self.making = false
                 if k != self.scale { return self.make() }                // (the window changed displays meanwhile)
                 (self.renderer, self.scene) = (r, s)
+                self.lastView = nil
                 self.ready = s != nil
                 self.dirty = true
                 self.view?.sceneReady()
@@ -163,10 +243,15 @@ final class PreviewDriver: ObservableObject {
     /// One tick: draws if the lid or anything else changed.
     func tick(_ layer: CAMetalLayer, now t: Double) {
         motion.step(t)
+        orbit.step(t)
         let a = motion.angle(at: t)
         if Int(a.rounded()) != shownAngle { shownAngle = Int(a.rounded()) }
+        if orbit.atHome != atHome { atHome = orbit.atHome }
         guard let scene, let r = renderer else { return }
-        if !dirty, let l = lastDrawn, abs(l.0 - a) < 0.02, l.1 == effect, l.2 == start { return }
+        let o = (orbit.azimuth, orbit.elevation, orbit.zoom)
+        let turned = lastView.map { $0.0 != o.0 || $0.1 != o.1 || $0.2 != o.2 } ?? true
+        if turned { scene.look(azimuth: o.0, elevation: o.1, zoom: o.2); lastView = o }
+        if !dirty, !turned, let l = lastDrawn, abs(l.0 - a) < 0.02, l.1 == effect, l.2 == start { return }
         guard let d = layer.nextDrawable(), let b = r.queue.makeCommandBuffer() else { return }
         scene.draw(angle: a, effect: effect, start: start, look: look, into: d.texture, b)
         onFrame?(b)
@@ -253,21 +338,44 @@ final class PreviewView: NSView {
         driver.tick(metal, now: CACurrentMediaTime())
     }
 
-    // the lid follows a drag: down closes it, up opens it, by any amount
+    // a drag on the lid moves it (down closes it, up opens it, by any amount); anywhere else it turns the MacBook round;
+    // a double-click turns it back
+    private var turning: CGPoint?
     override func mouseDown(with e: NSEvent) {
-        dragY = convert(e.locationInWindow, from: nil).y
-        driver.motion.dragBegan(CACurrentMediaTime())
+        let p = convert(e.locationInWindow, from: nil), t = CACurrentMediaTime()
+        if e.clickCount == 2 { driver.orbit.reset(t); return }
+        if let s = driver.scene, !s.onLid(p, angle: driver.motion.angle(at: t)) {
+            turning = p
+            driver.orbit.dragBegan(t)
+        } else {
+            dragY = p.y
+            driver.motion.dragBegan(t)
+        }
         NSCursor.closedHand.push()
     }
     override func mouseDragged(with e: NSEvent) {
-        guard let y0 = dragY else { return }
-        driver.motion.dragged(Double(convert(e.locationInWindow, from: nil).y - y0))
+        let p = convert(e.locationInWindow, from: nil)
+        if let q = turning {
+            driver.orbit.dragged(Double(p.x - q.x), Double(p.y - q.y), CACurrentMediaTime())
+            turning = p
+        } else if let y0 = dragY {
+            driver.motion.dragged(Double(p.y - y0))
+        }
     }
     override func mouseUp(with e: NSEvent) {
-        dragY = nil
-        driver.motion.dragEnded(CACurrentMediaTime())
-        NSCursor.pop()
+        if turning != nil { driver.orbit.dragEnded(CACurrentMediaTime()) }
+        if dragY != nil { driver.motion.dragEnded(CACurrentMediaTime()) }
+        if turning != nil || dragY != nil { NSCursor.pop() }
+        (turning, dragY) = (nil, nil)
     }
+    override func scrollWheel(with e: NSEvent) {
+        if driver.orbit.reduced && !e.momentumPhase.isEmpty { return }        // (Reduce Motion: no coasting)
+        // (as a drag would: the MacBook goes the way the fingers go, whichever way scrolling is set)
+        let k: Double = e.isDirectionInvertedFromDevice ? 1 : -1
+        if e.hasPreciseScrollingDeltas { driver.orbit.scrolled(Double(e.scrollingDeltaX) * k, Double(e.scrollingDeltaY) * k) }
+        else { driver.orbit.scrolled(Double(e.scrollingDeltaY) * 8 * k, 0) }
+    }
+    override func magnify(with e: NSEvent) { driver.orbit.magnified(Double(e.magnification)) }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

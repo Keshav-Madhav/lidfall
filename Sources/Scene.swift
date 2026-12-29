@@ -24,7 +24,10 @@ final class Scene {
 
     /// The size drawn, in pixels (the drawable's), and the camera for it.
     let size: CGSize
-    let view: MacBookModel.View
+    private(set) var view: MacBookModel.View
+    /// The view it starts from (the three-quarter view), and what the camera is fitted to.
+    let home: MacBookModel.View
+    private let margins: Margins, reach: Double
     let model: MacBookModel
     private let renderer: Renderer
     private let device: MTLDevice
@@ -75,6 +78,7 @@ final class Scene {
         self.samples = samples ?? (twice ? 4 : 8)
         let drawn = self.twice ? CGSize(width: size.width * 2, height: size.height * 2) : size
         view = given.map { MacBookModel.View(eye: $0.eye, target: $0.target, fov: $0.fov, size: drawn) } ?? Scene.view(drawn, margins, reach: reach)
+        (home, self.margins, self.reach) = (view, margins, reach)
         model = MacBookModel(background: background, detail: detail)
         model.floorGlow.isHidden = background == nil                 // (the window's card is the table)
         model.place(view)
@@ -175,6 +179,68 @@ final class Scene {
         e.endEncoding()
     }
 
+    /// Turns the camera round the MacBook: `azimuth` degrees round from straight ahead (34 is the three-quarter view, 180
+    /// behind it), `elevation` above the table, `zoom` nearer (more than 1) or further. Each view is fitted to the
+    /// MacBook as it looks from there, its lid anywhere in its reach, but never nearer than the three-quarter view, so
+    /// its size holds as it turns and nothing of it ever leaves the picture.
+    func look(azimuth: Double, elevation: Double, zoom: Double) {
+        // a turntable: the MacBook and its table turn about the three-quarter view's centre while the camera and the
+        // studio's lights stay put, so it is lit from every side as it is from the front (with the camera going round
+        // instead, its back and far sides fell into the dark, to critics); the camera only rises and falls
+        let turn = (azimuth - Orbit.home.azimuth) * .pi / 180
+        let c = SIMD3<Float>(Float(home.target.x), 0, Float(home.target.z))
+        model.stand.simdTransform = turn == 0 ? matrix_identity_float4x4
+            : simd_float4x4(translation: c) * simd_float4x4(simd_quatf(angle: Float(turn), axis: SIMD3(0, 1, 0))) * simd_float4x4(translation: -c)
+        if abs(elevation - Orbit.home.elevation) < 1e-6 && abs(zoom - 1) < 1e-6 && turn == 0 {
+            view = home; model.place(home); return                                 // (home is the three-quarter view exactly)
+        }
+        // (the camera's height counted from where the three-quarter view's camera really is: its fit moved its centre)
+        let h = home.eye - home.target, dist = simd_length(h), hd = h / dist
+        let az = atan2(-hd.x, hd.z), el = (elevation - Orbit.home.elevation) * .pi / 180 + asin(hd.y)
+        let eye = home.target + SIMD3(-sin(az) * cos(el), sin(el), cos(az) * cos(el)) * dist
+        let f = simd_normalize(home.target - eye), r = simd_normalize(simd_cross(f, SIMD3(0, 1, 0))), u = simd_cross(r, f)
+        var half = SIMD2(0.0, 0.0)
+        let m = model.stand.simdTransform
+        for p in extent {
+            let q = m * SIMD4<Float>(Float(p.x), Float(p.y), Float(p.z), 1), d = SIMD3<Double>(Double(q.x), Double(q.y), Double(q.z)) - eye, z = simd_dot(d, f)
+            half = simd_max(half, SIMD2(abs(simd_dot(d, r) / z), abs(simd_dot(d, u) / z)))
+        }
+        let aspect = Double(view.size.width / view.size.height)
+        let mx = margins.side / Double(Scene.pointSize.width), my = max(margins.top, margins.bottom) / Double(Scene.pointSize.height)
+        let need = 2 * atan(max(half.y / (1 - 2 * my), half.x / aspect / (1 - 2 * mx))) * 180 / .pi
+        let fit = max(need, home.fov)
+        let v = MacBookModel.View(eye: eye, target: home.target, fov: 2 * atan(tan(fit * .pi / 360) / zoom) * 180 / .pi, size: view.size)
+        view = v
+        model.place(v)
+    }
+    private lazy var extent = MacBookModel.extent(maxAngle: reach)
+
+    /// Whether a point of the picture (in points of the preview from its top left) falls on the lid as it is now:
+    /// inside the outline of its face and its back, as the camera sees them.
+    func onLid(_ p: CGPoint, angle: Double) -> Bool {
+        let D = MacBookModel.Dim.self, k = Double(view.size.width / Scene.pointSize.width)
+        var pts: [CGPoint] = []
+        for z in [0.0, -D.lidT] { for (x, y) in [(-D.width / 2, 0.0), (D.width / 2, 0.0), (D.width / 2, D.lidLen), (-D.width / 2, D.lidLen)] {
+            let w = MacBookModel.lidPoint(x, y, z, angle: angle), t = model.stand.simdTransform * SIMD4<Float>(Float(w.x), Float(w.y), Float(w.z), 1)
+            let q = view.project(SIMD3(Double(t.x), Double(t.y), Double(t.z)))
+            pts.append(CGPoint(x: q.x / k, y: q.y / k))
+        } }
+        // (the convex hull of the eight corners, then which side of each of its edges the point is on)
+        let s = pts.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        func cross(_ o: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat { (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) }
+        var hull: [CGPoint] = []
+        for pass in [s, s.reversed()] {
+            let start = hull.count
+            for q in pass {
+                while hull.count >= start + 2 && cross(hull[hull.count - 2], hull[hull.count - 1], q) <= 0 { hull.removeLast() }
+                hull.append(q)
+            }
+            hull.removeLast()
+        }
+        guard hull.count >= 3 else { return false }
+        return (0..<hull.count).allSatisfy { cross(hull[$0], hull[($0 + 1) % hull.count], p) >= -0.5 }
+    }
+
     /// Draws one frame off screen and waits (when the scene is made: SceneKit compiles its shaders and prepares the
     /// room's light on its first frame, so the window's first frame on screen is quick).
     func warm() { _ = image(angle: LidMotion.top, effect: .card, start: 90) }
@@ -241,4 +307,8 @@ enum Paint {
         CGColor(colorSpace: srgb, components: [CGFloat(h >> 16 & 255) / 255, CGFloat(h >> 8 & 255) / 255, CGFloat(h & 255) / 255, a])!
     }
     static func rr(_ r: CGRect, _ rad: CGFloat) -> CGPath { CGPath(roundedRect: r, cornerWidth: min(rad, r.width / 2), cornerHeight: min(rad, r.height / 2), transform: nil) }
+}
+
+extension simd_float4x4 {
+    init(translation t: SIMD3<Float>) { self = matrix_identity_float4x4; columns.3 = SIMD4(t.x, t.y, t.z, 1) }
 }

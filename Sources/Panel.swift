@@ -48,7 +48,7 @@ final class PanelModel: ObservableObject {
     private var bag = Set<AnyCancellable>()
 
     init() {
-        $reduceMotion.sink { [weak self] rm in self?.preview.motion.reduced = rm }.store(in: &bag)
+        $reduceMotion.sink { [weak self] rm in self?.preview.motion.reduced = rm; self?.preview.orbit.reduced = rm }.store(in: &bag)
         Publishers.CombineLatest4($effect, $hover, $permitted, $reduceMotion).sink { [weak self] e, h, ok, rm in
             self?.preview.effect = h ?? PanelModel.plays(e, permitted: ok, reduceMotion: rm)   // (what will really play)
         }.store(in: &bag)
@@ -433,20 +433,24 @@ private struct Stage: View {
             // degrees of the lid the lid itself shows it. (It vanished above the start, then, drawn over the lid either
             // way, read as clutter across the screen, to critics.)
             let shownAt = Double(m.pretend ? Int(m.stillAngle) : driver.shownAngle), front = shownAt > m.startAngle
-            let near = abs(shownAt - m.startAngle) < 6
+            // (from the three-quarter view only: turned round, it would sit at the wrong place over the MacBook)
+            let near = abs(shownAt - m.startAngle) < 6 || !(m.pretend || driver.atHome)
             let g = Scene.guide(start: m.startAngle)
             let dashes = Path { p in p.addLines(g.outline); p.closeSubpath() }
                 .stroke(Look2.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [5, 5]))
             if !near { dashes.allowsHitTesting(false) }
             MacBookView(driver: driver, still: m.still).frame(width: Scene.pointSize.width, height: Scene.pointSize.height)
-                .accessibilityLabel("Preview of \(m.shown.rawValue): a MacBook closing its lid. Drag it up or down to move the lid.")
+                .accessibilityLabel("Preview of \(m.shown.rawValue): a MacBook closing its lid. Drag the lid to move it, drag around it to turn the MacBook, double-click to turn it back.")
             dashes.opacity(near || !front ? 0 : 0.16).allowsHitTesting(false)
             // its label, above the dashed lid's top edge and the real lid's, whichever is higher there (over the lid's edge
             // it was grey on black, to critics)
             let at = Scene.labelSpot(start: m.startAngle, lid: shownAt)
+            if m.pretend || driver.atHome {
             Text("Effect starts at \(Int(m.startAngle.rounded()))°").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look2.accent)   // (the dashes' colour: in grey it read as the lid's own label, to critics)
                 .fixedSize().frame(width: 140, alignment: .leading)
                 .position(x: (at.x + 70).rounded(), y: at.y.rounded())     // (on whole points, so it's sharp at 1x)
+                .transition(.opacity)
+            }
             VStack(alignment: .leading) {
                 HStack(alignment: .top) {
                     Spacer()
@@ -491,7 +495,8 @@ private struct Stage: View {
         if m.standIn { return ("moon.stars", "Dusk plays instead", nil) }
         if following { return nil }                              // (the readout says "Your lid")
         if driver.motion.holding && !m.pretend { return ("hand.draw", "Let go and the demo plays again", nil) }
-        return over ? ("hand.draw", "Drag the lid up or down", nil) : nil
+        if !m.pretend && !driver.atHome { return over ? ("arrow.uturn.backward", "Double-click to turn it back", nil) : nil }
+        return over ? ("hand.draw", "Drag the lid to tilt it, or anywhere else to turn the MacBook", nil) : nil
     }
 }
 

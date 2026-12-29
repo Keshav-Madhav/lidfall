@@ -41,6 +41,9 @@ final class MacBookModel {
     }
 
     let scene = SCNScene()
+    /// The MacBook and its table (its shadows): turned round as a whole for the window's turntable, while the camera and
+    /// the studio's lights stay where they are, so it is lit from every side as it is from the front.
+    let stand = SCNNode()
     /// Turns on the hinge: `angle` is the lid's opening, 0 shut, 90 upright.
     let lid = SCNNode()
     /// The screen's material: set `screen.diffuse.contents` to an image or an sRGB MTLTexture (a view of the effect's
@@ -183,6 +186,7 @@ final class MacBookModel {
 
     private func build() {
         let root = scene.rootNode
+        root.addChildNode(stand)
         let fine = detail >= 1
         scene.lightingEnvironment.contents = MacBookModel.environment(width: fine ? 2048 : 1024)
         scene.lightingEnvironment.intensity = 1.45
@@ -212,7 +216,7 @@ final class MacBookModel {
 
         // the base
         let base = SCNNode()
-        root.addChildNode(base)
+        stand.addChildNode(base)
         let o = Outline.rounded(Dim.width, Dim.depth, a: Dim.cornerA, e: Dim.cornerN, corner: 0.35, straight: 5, dense: { p in
             p.y < -Dim.depth / 2 + 0.01 && abs(p.x) < Dim.scoopHalf + 3   // (the front edge's middle: the scoop)
         }, denseStep: 0.2)
@@ -261,13 +265,17 @@ final class MacBookModel {
 
         // the lid
         lid.simdPosition = SIMD3<Float>(0, Float(Dim.hingeY), Float(Dim.hingeZ))
-        root.addChildNode(lid)
+        stand.addChildNode(lid)
         let body = lidBody
         body.simdPosition = SIMD3<Float>(0, Float(Dim.lidL0), Float(-Dim.lidT0))
         lid.addChildNode(body)
         let lo = Outline.rounded(Dim.width, Dim.lidLen, a: Dim.cornerA, e: Dim.cornerN, corner: 0.35, straight: 5)
         let lidOutline = lo.shifted(SIMD2(0, Dim.lidLen / 2))       // (its bottom end at y = 0)
-        body.addChildNode(node(MacBookModel.lidShell(lidOutline), edge))
+        // (the window's lid back a touch lighter and softer, a satin Space Black: turned round to face you it was a black
+        // slab against the dark card, to critics; it never shows from the three-quarter view, so that view is as it was)
+        let back = fine ? edge : MacBookModel.pbr(0.16, 0.165, 0.185, metal: 0.45, rough: 0.5)
+        body.addChildNode(node(MacBookModel.lidShell(lidOutline, withBack: false), edge))
+        body.addChildNode(node(MacBookModel.lidBack(lidOutline), back))
         // the hinge's cover: a dark round spine along the lid's bottom end, that turns with it
         let spine = MacBookModel.pbr(0.05, 0.05, 0.053, metal: 0.6, rough: 0.4)
         body.addChildNode(node(MacBookModel.barrel(x0: -Dim.width / 2 + 9, x1: Dim.width / 2 - 9, y: Dim.lidT / 2 + 0.05, z: -Dim.lidT / 2, r: Dim.lidT / 2), spine))
@@ -318,7 +326,7 @@ final class MacBookModel {
         let ul = node(MacBookModel.quad([SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.front - 2), SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.front - 2),
                                          SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.back + 2), SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.back + 2)], n: SIMD3(0, 1, 0), uv: true), underLid)
         ul.renderingOrder = 6
-        root.addChildNode(ul)
+        stand.addChildNode(ul)
         // a dark line where the lid meets the deck at the back
         let hingeShade = SCNMaterial()
         hingeShade.lightingModel = .constant
@@ -330,7 +338,7 @@ final class MacBookModel {
         let hs = node(MacBookModel.quad([SIMD3(-Dim.width / 2 + 8, Dim.deckY + 0.05, Dim.back + 5), SIMD3(Dim.width / 2 - 8, Dim.deckY + 0.05, Dim.back + 5),
                                          SIMD3(Dim.width / 2 - 8, Dim.deckY + 0.05, Dim.back + 0.2), SIMD3(-Dim.width / 2 + 8, Dim.deckY + 0.05, Dim.back + 0.2)], n: SIMD3(0, 1, 0), uv: true), hingeShade)
         hs.renderingOrder = 6
-        root.addChildNode(hs)
+        stand.addChildNode(hs)
 
         // light: a soft key from above for the shadows, and the shadow on the table
         let l = SCNLight()
@@ -366,12 +374,13 @@ final class MacBookModel {
         boxLight.simdPosition = SIMD3<Float>(420, 330, -680)
         boxLight.simdLook(at: SIMD3<Float>(0, 0, 0), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
         root.addChildNode(boxLight)
+
         let floor = SCNPlane(width: 3000, height: 3000)
         let fm = SCNMaterial(); fm.lightingModel = .shadowOnly
         floor.materials = [fm]
         let fn = SCNNode(geometry: floor)
         fn.eulerAngles.x = -.pi / 2
-        root.addChildNode(fn)
+        stand.addChildNode(fn)
         // a soft dark contact shadow under the base
         let ao = SCNMaterial()
         ao.lightingModel = .constant
@@ -382,7 +391,7 @@ final class MacBookModel {
         ao.transparencyMode = .aOne
         let aoNode = node(MacBookModel.quad([SIMD3(-190, 0.05, 140), SIMD3(190, 0.05, 140), SIMD3(190, 0.05, -140), SIMD3(-190, 0.05, -140)], n: SIMD3(0, 1, 0), uv: true), ao)
         aoNode.renderingOrder = 5        // (after the background, which SceneKit draws after the opaque parts)
-        root.addChildNode(aoNode)
+        stand.addChildNode(aoNode)
         let glow = SCNMaterial()
         glow.lightingModel = .constant
         glow.diffuse.contents = MacBookModel.floorPool()
@@ -392,7 +401,7 @@ final class MacBookModel {
         glow.transparencyMode = .aOne
         floorGlow.geometry = MacBookModel.quad([SIMD3(-700, 0.02, 520), SIMD3(700, 0.02, 520), SIMD3(700, 0.02, -520), SIMD3(-700, 0.02, -520)], n: SIMD3(0, 1, 0), uv: true).geometry(glow)
         floorGlow.renderingOrder = 4
-        root.addChildNode(floorGlow)
+        stand.addChildNode(floorGlow)
     }
 
     private func node(_ m: Mesh, _ mat: SCNMaterial) -> SCNNode { SCNNode(geometry: m.geometry(mat)) }
@@ -885,7 +894,7 @@ final class MacBookModel {
     // MARK: the lid's parts
 
     /// The lid's shell: the rim round the glass (flat 1 mm, then a 0.9 mm edge), its sides, a 1.8 mm edge to its back.
-    static func lidShell(_ o: Outline) -> Mesh {
+    static func lidShell(_ o: Outline, withBack: Bool = true) -> Mesh {
         let t = Dim.lidT, rf = Dim.lidFrontR, rb = Dim.lidBackR
         var prof: [ProfilePt] = [ProfilePt(off: -Dim.rim, h: 0, nOff: 0, nH: 1), ProfilePt(off: -1.4, h: 0, nOff: 0, nH: 1)]
         for k in 0...7 { let phi = .pi / 2 - Double(k) / 7 * .pi / 2; prof.append(ProfilePt(off: -rf + rf * cos(phi), h: -rf + rf * sin(phi), nOff: cos(phi), nH: sin(phi))) }
@@ -895,9 +904,12 @@ final class MacBookModel {
         var m = band(o, Array(repeating: prof, count: o.p.count), numeric: []) { p, n, q in
             (SIMD3(p.x + n.x * q.off, p.y + n.y * q.off, q.h), SIMD3(n.x * q.nOff, n.y * q.nOff, q.nH))
         }
-        m = m.merged(with: fan(o.inset(6.0).p.map { SIMD3($0.x, $0.y, -t) }, n: SIMD3(0, 0, -1)))
+        if withBack { m = m.merged(with: lidBack(o)) }
         return m
     }
+
+    /// The lid's flat back, inside its rounded edge.
+    static func lidBack(_ o: Outline) -> Mesh { fan(o.inset(6.0).p.map { SIMD3($0.x, $0.y, -Dim.lidT) }, n: SIMD3(0, 0, -1)) }
 
     /// The black glass: pure black round the screen; below it, from 3.4 mm under the screen to the hinge, the darker
     /// grey of the hinge's cover seen through it, as Apple's picture shows.
@@ -1070,7 +1082,9 @@ final class MacBookModel {
             func edge(_ v: Double, _ h: Double) -> Double { let t = (h - abs(v)) / soft; return t >= 1 ? 1 : t <= -1 ? 0 : 0.5 + 0.5 * sin(t * .pi / 2) }
             return edge(x, halfW) * edge(y, halfH)
         }
-        func toSRGB(_ v: Double) -> UInt8 { let c = max(0, min(1, v)); let s = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055; return UInt8((s * 255).rounded()) }
+        // (dithered by half a level: the soft boxes' long gradients banded into rings where the lid's back mirrors them,
+        // seen from behind, to critics)
+        func toSRGB(_ v: Double, _ n: Double = 0) -> UInt8 { let c = max(0, min(1, v)); let s = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055; return UInt8(max(0, min(255, (s * 255 + n).rounded()))) }
         for row in 0..<H {
             let lat = .pi / 2 - .pi * (Double(row) + 0.5) / Double(H)
             for col in 0..<W {
@@ -1097,7 +1111,8 @@ final class MacBookModel {
                 // the tall soft panel in front on the right that the glass shows, as a soft band across the screen
                 c += SIMD3(1.0, 1.0, 1.0) * box(d, center: SIMD3(0.58, 0.32, 0.75), halfW: 0.06, halfH: 0.6, soft: 0.1, tilt: 0.6)
                 let i = (row * W + col) * 4
-                px[i] = toSRGB(c.x); px[i + 1] = toSRGB(c.y); px[i + 2] = toSRGB(c.z)
+                let n = Double((UInt32(truncatingIfNeeded: col &* 73856093 ^ row &* 19349663) >> 5) % 1000) / 1000 - 0.5
+                px[i] = toSRGB(c.x, n); px[i + 1] = toSRGB(c.y, n); px[i + 2] = toSRGB(c.z, n)
             }
         }
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!

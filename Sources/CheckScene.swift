@@ -51,6 +51,51 @@ extension Check {
             say(worst.border == 0 && worst.band == 0, "\(label): the MacBook stays inside its stage, below the readout and above the hint, at every lid angle (0° to \(Int(Scene.reach))°)"
                 + (worst.border + worst.band > 0 ? ": reaches the edge (\(worst.border)) or a band (\(worst.band)) at \(Int(worst.at))°" : ""))
         }
+        // turned round it (a drag, a scroll, a pinch out): never clipped, from every side and height it can be turned to,
+        // the lid shut, part way and open
+        for (scene, label) in [(s, "2x"), (s1, "1x")] {
+            var worst = (border: 0, at: "")
+            for az in Array(stride(from: Orbit.azimuths.lowerBound, through: Orbit.azimuths.upperBound, by: 20)) + [Orbit.azimuths.upperBound] {
+                for el in [Orbit.elevations.lowerBound, 22, Orbit.elevations.upperBound] {
+                for zoom in [Orbit.zooms.lowerBound, 1] {
+                    scene.look(azimuth: az, elevation: el, zoom: zoom)
+                    for a in [0.0, 60, Scene.reach] {
+                        guard let img = scene.image(angle: a, effect: .card, start: 90) else { continue }
+                        let m = alphaRows(img)
+                        if m.border > worst.border {
+                            worst = (m.border, "azimuth \(Int(az))°, elevation \(Int(el))°, zoom \(zoom), lid \(Int(a))°")
+                            try Desktop.write(img, to: (dir as NSString).appendingPathComponent("clipped-turned-\(label)-\(Int(az))-\(Int(el))-\(Int(a)).png"))
+                        }
+                    }
+                }
+            } }
+            scene.look(azimuth: Orbit.home.azimuth, elevation: Orbit.home.elevation, zoom: 1)
+            say(worst.border == 0, "\(label): turned to any side and height it reaches (azimuth \(Int(Orbit.azimuths.lowerBound))° to \(Int(Orbit.azimuths.upperBound))°, elevation \(Int(Orbit.elevations.lowerBound))° to \(Int(Orbit.elevations.upperBound))°, zoomed out), the MacBook and its shadow stay inside the stage"
+                + (worst.border > 0 ? ": reaches the edge (\(worst.border)) at \(worst.at)" : ""))
+        }
+        // the turning itself, with a pretend clock: a flick coasts and stops, a double-click springs back, Reduce Motion
+        // neither coasts nor springs
+        do {
+            let o = Orbit()
+            o.dragBegan(0); for i in 1...6 { o.dragged(12, 0, Double(i) / 60) }; o.dragEnded(6.0 / 60)
+            let let0 = o.azimuth
+            var t = 6.0 / 60; for _ in 0..<240 { t += 1.0 / 60; o.step(t) }
+            let coasted = o.azimuth - let0, still = o.azimuth
+            o.step(t + 1)
+            let stopped = o.azimuth == still
+            o.reset(t + 1); for i in 1...50 { o.step(t + 1 + Double(i) / 60) }
+            let home = o.atHome
+            let r = Orbit(); r.reduced = true
+            r.dragBegan(0); for i in 1...6 { r.dragged(12, 0, Double(i) / 60) }; r.dragEnded(6.0 / 60)
+            let a0 = r.azimuth; r.step(0.5)
+            let noCoast = r.azimuth == a0
+            r.reset(1); let instant = r.atHome
+            r.dragBegan(2); r.dragged(0, 4000, 2.1); r.dragEnded(2.1)
+            r.dragBegan(3); r.dragged(4000, 0, 3.1); r.dragEnded(3.1)
+            let clamped = r.elevation == Orbit.elevations.upperBound && r.azimuth == Orbit.azimuths.upperBound
+            say(coasted > 5 && stopped && home && noCoast && instant && clamped, String(format: "turning: a flick coasts %.0f° on and stops; a double-click springs back to the three-quarter view; under Reduce Motion it neither coasts nor springs; it never goes past %.0f° up or %.0f° round", coasted, Orbit.elevations.upperBound, Orbit.azimuths.upperBound))
+        }
+
         // the dashed lid, at every start angle Settings offers
         var out = [Int]()
         for start in stride(from: 40, through: 140, by: 5) {
@@ -93,6 +138,19 @@ extension Check {
         for a in [112.0, 70, 30] {
             if let img = s1.image(angle: a, effect: .card, start: 90) { try Desktop.write(img, to: (dir as NSString).appendingPathComponent("card-\(Int(a))-1x.png")) }
         }
+        // turned round it: every side at three heights, and the nearest and furthest it zooms (to look at)
+        for az in [Orbit.azimuths.lowerBound, -60, 0, 60, Orbit.azimuths.upperBound] { for el in [Orbit.elevations.lowerBound, 22, Orbit.elevations.upperBound] {
+            s.look(azimuth: az, elevation: el, zoom: 1)
+            if let img = s.image(angle: 100, effect: .fold, start: 120) { try Desktop.write(img, to: (dir as NSString).appendingPathComponent("turned-\(Int(az))-\(Int(el)).png")) }
+        } }
+        for zoom in [Orbit.zooms.lowerBound, Orbit.zooms.upperBound] {
+            s.look(azimuth: Orbit.home.azimuth, elevation: Orbit.home.elevation, zoom: zoom)
+            if let img = s.image(angle: 100, effect: .fold, start: 120) { try Desktop.write(img, to: (dir as NSString).appendingPathComponent("zoom-\(zoom).png")) }
+        }
+        s1.look(azimuth: 100, elevation: 30, zoom: 1)
+        if let img = s1.image(angle: 100, effect: .fold, start: 120) { try Desktop.write(img, to: (dir as NSString).appendingPathComponent("turned-100-30-1x.png")) }
+        s.look(azimuth: Orbit.home.azimuth, elevation: Orbit.home.elevation, zoom: 1)
+        s1.look(azimuth: Orbit.home.azimuth, elevation: Orbit.home.elevation, zoom: 1)
         // one effect's fold as a strip of frames
         let strip = Effect(rawValue: UserDefaults.standard.string(forKey: "stripEffect") ?? "") ?? .ghost
         let frames = stride(from: 112.0, through: 8, by: -13).compactMap { s.image(angle: $0, effect: strip, start: 90) }
@@ -132,7 +190,7 @@ extension Check {
         var gpu: [Double] = []
         let lock = NSLock()
         driver.onFrame = { b in b.addCompletedHandler { b in lock.lock(); gpu.append((b.gpuEndTime - b.gpuStartTime) * 1000); lock.unlock() } }
-        var dragFrom = 0.0
+        var dragFrom = 0.0, turnedLetGo = false
         struct Phase { let name: String; let secs: Double; let begin: (PreviewDriver, Double) -> Void; let step: (PreviewDriver, Double) -> Void; let end: (PreviewDriver, Double) -> Void }
         let phases = [
             Phase(name: "demo looping (the window open, untouched)", secs: LidMotion.cycle * 2, begin: { _, _ in }, step: { _, _ in }, end: { _, _ in }),
@@ -140,7 +198,11 @@ extension Check {
             Phase(name: "dragging the lid down and up", secs: 6, begin: { d, t in dragFrom = d.motion.angle(at: t); d.motion.dragBegan(t) },
                   step: { d, x in d.motion.dragged((dragFrom - (65 + 35 * cos(2 * .pi * x / 3))) * 200 / (LidMotion.top - LidMotion.bottom)) },
                   end: { d, t in d.motion.dragEnded(t) }),
-            Phase(name: "Reduce Motion (a still)", secs: 4, begin: { d, _ in d.motion.reduced = true }, step: { _, _ in }, end: { _, _ in }),
+            // (turned round by a drag for 2 s, let go with speed to coast, the lid held still meanwhile)
+            Phase(name: "turning it round (a drag, then a coast)", secs: 4, begin: { d, t in d.motion.dragBegan(t); d.orbit.dragBegan(t) },
+                  step: { d, x in if x < 2 { d.orbit.dragged(6, 0.5, CACurrentMediaTime()) } else if !turnedLetGo { turnedLetGo = true; d.orbit.dragEnded(CACurrentMediaTime()) } },
+                  end: { d, t in d.motion.dragEnded(t) }),
+            Phase(name: "Reduce Motion (a still)", secs: 4, begin: { d, _ in d.motion.reduced = true; d.orbit.reduced = true }, step: { _, _ in }, end: { _, _ in }),
         ]
         var drawnStill = 0
         for ph in phases {
@@ -171,6 +233,7 @@ extension Check {
             let share = Double(g.count) / Double(max(1, ticks))
             if ph.name.hasPrefix("demo") { say(share > 0.55 && share < 0.92, String(format: "the demo draws only while its lid moves: %d frames for %d ticks (%.0f a second)", g.count, ticks, fps)) }
             if ph.name.hasPrefix("drag") { say(share > 0.9, String(format: "a drag draws on every tick: %d frames for %d ticks (%.0f a second)", g.count, ticks, fps)) }
+            if ph.name.hasPrefix("turning") { say(share > 0.45 && share < 0.95, String(format: "turning it draws while it turns and coasts, then stops: %d frames for %d ticks", g.count, ticks)) }
             if !g.isEmpty && !ph.name.hasPrefix("Reduce") { say(g[g.count / 10] < 2.5, String(format: "%@: GPU %.2f ms a frame (10th percentile), under 2.5", ph.name, g[g.count / 10])) }
         }
         say(drawnStill <= 1, "under Reduce Motion the preview holds a still: \(drawnStill) frame drawn in 4 s")

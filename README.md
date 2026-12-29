@@ -31,7 +31,8 @@ Lidfall keeps itself up to date.
 <p align="center"><img src="docs/window.jpg" width="860" alt="Lidfall's window: a MacBook closing its lid with Card on its screen, the effect's sliders beside it, and the seven effects below"></p>
 
 - The window shows a MacBook closing its lid with your effect on its screen. Point at an effect below it to see that
-  one, and click to use it. You can drag the drawn MacBook's lid too, and when you move your own lid, it follows.
+  one, and click to use it. You can drag the drawn MacBook's lid too, or drag around it to turn it round, and
+  double-click to turn it back. When you move your own lid, it follows.
 - Beside it are the effect's strength, blur and shadow. Settings has the angle where it starts, whether your desktop
   comes back when the lid stops, live or still frame, and the menu bar icon.
 - Closing the window doesn't stop Lidfall; opening the app again brings the window back. To quit Lidfall, click Quit
