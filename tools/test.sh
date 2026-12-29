@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-checks=(manifest motion sensor effects passthrough addon shots update resident folds panel preview scene previewcost)
+checks=(manifest motion sensor effects passthrough addon shots update resident folds panel preview scene previewcost panelmem)
 if [ -n "$only" ]; then IFS=, read -r -a checks <<<"$only"; fi
 
 if $list; then

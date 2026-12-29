@@ -27,7 +27,8 @@ import Metal
 /// - `scene <folder>`: the window's 3D MacBook drawn off screen: never clipped, its cost, pictures.
 /// - `previewcost`: the window's live preview driven as the window drives it (demo, drag, Reduce Motion): frames, GPU,
 ///   CPU and memory.
-/// - `panelmem [1]`: the window's preview's memory: made, opening, drawing, still (Reduce Motion), hidden (at 2x, or 1x).
+/// - `panelmem [1|2] [n]`: the window's preview's memory: made, opening, drawing, still (Reduce Motion), hidden (the
+///   scene let go) and shown again, at 2x or 1x, against gates; with `n`, hidden and shown `n` times more.
 /// - `scenediff <out> [<ref>]`: the window's MacBook drawn every way it can be seen; with <ref>, compared with an
 ///   earlier build's pictures value by value (the proof a change draws the same).
 /// A check fails with a FAIL line and a non-zero exit; SKIP says it couldn't run here and isn't a failure.

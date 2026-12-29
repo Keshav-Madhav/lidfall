@@ -83,6 +83,11 @@ extension Check {
         driver.hidden(false)
         let shown = run("shown again: the scene made again (3 s)", 3)
         say(shown.frames > 60, "shown again, the preview draws again: \(shown.frames) frames in 3 s")
+        // (gates a little over what this Mac measured on 2026-12-29: 2x drawing 208 to 212 MB, hidden 46 to 47; before
+        // that day's work 275 and 156)
+        let gates = (drawing: 235.0, hidden: 70.0)                   // (1x measured the same)
+        say(drawing <= gates.drawing, String(format: "drawing, the window's process stays at or under %.0f MB: up to %.0f MB", gates.drawing, drawing))
+        say(hidden.end <= gates.hidden, String(format: "hidden, it lets its MacBook go: %.0f MB once the GPU's own memory is gone too (gate %.0f)", hidden.end, gates.hidden))
         if args.count > 1, let n = Int(args[1]) {
             var ends: [Double] = []
             for i in 1...n {
