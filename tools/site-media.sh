@@ -1,6 +1,6 @@
 #!/bin/bash
-# The site's moving pictures: site/media/ (made here, published with the site; not committed: they're large and remade
-# from the code at any time) and docs/lidfall.webp (the README's loop, committed).
+# The site's moving pictures: site/media/ (made here, committed and published with the site; about 18 MB, remade from
+# the code at any time) and docs/lidfall.webp (the README's loop).
 #   tools/site-media.sh
 #
 # Every frame is drawn by Lidfall itself (Lidfall --check site, Sources/CheckSite.swift): its own 3D MacBook Pro 14
@@ -13,5 +13,5 @@ cd "$(dirname "$0")/.."
 mkdir -p site/media
 rm -f site/media/frame.css site/media/tile.webp      # (the old frame's layout and picture, if they're still there)
 nice -n 10 build/Lidfall.app/Contents/MacOS/Lidfall --check site site/media
-cp site/media/readme.webp docs/lidfall.webp
+mv site/media/readme.webp docs/lidfall.webp        # (the README's, not the site's: kept out of site/media)
 echo "site/media: $(du -sh site/media | cut -f1)"

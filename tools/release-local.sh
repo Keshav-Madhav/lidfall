@@ -1,6 +1,8 @@
 #!/bin/bash
 # Ships a version from this Mac (Lidfall has no CI signing yet: every release is made here).
 #   tools/release-local.sh 1.1.0
+#   tools/release-local.sh 1.1.0 --dry-run   everything up to the publish (no origin or GitHub needed): the zip, Lidfall.zip
+#                                            and the signed update.json are kept in build/release-dry-run/
 # It checks VERSION, the branch, CHANGELOG and every test, then:
 #   - builds the release app here, signed ad hoc with Lidfall's fixed requirement (identifier "app.lidfall", as every
 #     local build: macOS keys the Screen Recording permission to it, so it holds across updates made this way)
@@ -13,7 +15,8 @@
 # identity: macOS asks once more for Screen Recording. Every gh call runs as Keshav-Madhav, whichever account gh has active.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-v="${1:-}"; [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: tools/release-local.sh X.Y.Z"; exit 1; }
+v="${1:-}"; [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: tools/release-local.sh X.Y.Z [--dry-run]"; exit 1; }
+dry=""; [ "${2:-}" = --dry-run ] && dry=1
 REPO=Keshav-Madhav/lidfall
 gh() { GH_TOKEN=$(command gh auth token --user Keshav-Madhav) command gh "$@"; }
 KEY="${LIDFALL_UPDATE_KEY_FILE:-$HOME/.config/lidfall/update-signing.key}"
@@ -22,15 +25,18 @@ cur=$(tr -d ' \n' < VERSION)
 [ "$v" = "$cur" ] || { echo "✗ VERSION says $cur: commit VERSION $v as \"Release $v\" and push it first, or release $cur"; exit 1; }
 [ "$(git branch --show-current)" = main ] || { echo "✗ not on main"; exit 1; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "✗ uncommitted changes"; exit 1; }
-git fetch -q origin main --tags && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "✗ main isn't in sync with origin/main"; exit 1; }
 grep -q "^## \[$v\]" CHANGELOG.md || { echo "✗ add a '## [$v]' section to CHANGELOG.md first"; exit 1; }
+tagged=""        # a tag at HEAD with no release: publish on it (the fetch below brings GitHub's tags)
+if [ -n "$dry" ]; then echo "• dry run: origin, GitHub and tags aren't checked, and nothing is published"
+else
+git fetch -q origin main --tags && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "✗ main isn't in sync with origin/main"; exit 1; }
 ! gh release view "v$v" -R "$REPO" >/dev/null 2>&1 || { echo "✗ release v$v already exists"; exit 1; }
-tagged=""        # a tag at HEAD with no release: publish on it (the fetch above brought GitHub's tags)
 if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
   [ "$(git rev-parse "v$v^{commit}")" = "$(git rev-parse HEAD)" ] || { echo "✗ tag v$v already exists, at another commit"; exit 1; }
   git ls-remote --exit-code -q --tags origin "refs/tags/v$v" >/dev/null || { echo "✗ tag v$v is only on this Mac: delete it (git tag -d v$v) and run this again"; exit 1; }
   tagged=1
   echo "• tag v$v is already at HEAD with no release: publishing it on that tag"
+fi
 fi
 
 # both builds with no warnings, and every offline check on each
@@ -39,7 +45,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # the release build, zipped and checked the way the updater will
-out=$(RELEASE=1 ./build.sh 2>&1) || { echo "$out"; echo "✗ the release build failed"; exit 1; }
+out=$(RELEASE=1 nice -n 10 ./build.sh 2>&1) || { echo "$out"; echo "✗ the release build failed"; exit 1; }
 ! grep -q "warning:" <<<"$out" || { grep "warning:" <<<"$out"; echo "✗ the release build has warnings"; exit 1; }
 z="Lidfall-v$v.zip"
 ditto -c -k --keepParent build/Lidfall.app "$work/$z"
@@ -64,6 +70,15 @@ echo "✓ update.json signed and verified"
 # Lidfall.zip: the same zip under a name that never changes, so releases/latest/download/Lidfall.zip (the website's
 # Download button) always gets the newest. update.json and the updater keep using the versioned name.
 cp "$work/$z" "$work/Lidfall.zip"
+
+if [ -n "$dry" ]; then
+  keep=build/release-dry-run; rm -rf "$keep"; mkdir -p "$keep"
+  cp "$work/$z" "$work/Lidfall.zip" "$work/update.json" "$work/notes.md" "$keep/"
+  echo "✓ dry run done: $keep ($(stat -f %z "$keep/$z") bytes zipped). Not published; the real run would do:"
+  echo "  gh release create v$v $z Lidfall.zip update.json -R $REPO --draft --target $(git rev-parse --short HEAD) --title \"Lidfall $v\" --notes-file notes.md"
+  echo "  gh release edit v$v -R $REPO --draft=false --latest"
+  exit 0
+fi
 
 # publish: a draft with its files, then out (the tag is made as it goes out, at this commit, or is the one already there)
 on=(--target "$(git rev-parse HEAD)"); [ -n "$tagged" ] && on=(--verify-tag)

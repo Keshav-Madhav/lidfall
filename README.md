@@ -4,7 +4,7 @@
 
 <p align="center"><img src="docs/lidfall.webp" width="760" alt="A MacBook closing its lid three times: its desktop drains away like water, shrinks into a pale glowing ghost, then tips back like a card"></p>
 
-<p align="center">Free and open source · macOS 14+ · Most Apple silicon MacBooks (see <a href="#get-it">Get it</a>)</p>
+<p align="center">Free and open source · macOS 14+ · Apple silicon MacBooks with a lid sensor (see <a href="#get-it">Get it</a>)<br><a href="https://lidfall.keshav-madhav.com">lidfall.keshav-madhav.com</a></p>
 
 Start to close the lid and your desktop goes with it: it tips back like a card or creases like a map, in one of seven
 effects. Hold the lid still at any angle and your desktop comes back, so you can keep working.
@@ -12,7 +12,7 @@ Open it again and everything is where it was.
 
 ## Get it
 
-You need macOS 14 or later and a MacBook with Apple silicon.
+You need macOS 14 or later and a MacBook with Apple silicon and a lid angle sensor.
 [LidAngleSensor](https://github.com/samhenrigold/LidAngleSensor)'s users report it doesn't work on the M1 MacBook Air
 or the 13-inch M1 and M2 MacBook Pro. Not sure? Lidfall's window tells you.
 
@@ -129,8 +129,8 @@ and dark, update signatures and the install helper are tried on copies, and the 
 
 ## Credits
 
-Lidfall was inspired by [Foldbook](https://github.com/shivamchopra7/Macbook-Duo-App) by Shivam Chopra (its repository
-is called Macbook-Duo-App). Lidfall is written from scratch and contains none of Foldbook's code. Sam Henri Gold's
+Lidfall was inspired by [Foldbook](https://github.com/shivamchopra7/Macbook-Duo-App) by Shivam Chopra (MIT licence; its
+repository is called Macbook-Duo-App). Lidfall is written from scratch and contains none of Foldbook's code. Sam Henri Gold's
 [LidAngleSensor](https://github.com/samhenrigold/LidAngleSensor) first showed how to read the lid sensor.
 
 ## Licence

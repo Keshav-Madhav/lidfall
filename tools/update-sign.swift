@@ -1,5 +1,5 @@
-// Lidfall's update signing (Ed25519, CryptoKit). The release workflow signs each release's update.json with the
-// private key (the LIDFALL_UPDATE_KEY secret); the app ships the public half (Update.publicKey in
+// Lidfall's update signing (Ed25519, CryptoKit). tools/release-local.sh signs each release's update.json with the
+// private key (~/.config/lidfall/update-signing.key, passed as LIDFALL_UPDATE_KEY; it never leaves the Mac); the app ships the public half (Update.publicKey in
 // Sources/Update.swift) and installs only an update that verifies against it. Tidewall checks the same signature, with
 // the same public key, before it installs Lidfall for you. This is what keeps updates safe without an Apple Developer ID.
 //
