@@ -87,10 +87,12 @@ final class MacBookModel {
     /// window, whose MacBook is about 400 points wide. The window's look is the same (its textures are read at smaller
     /// mipmap levels anyway); its process stays small and the scene is made faster.
     let detail: Double
+    /// (drawn on a background of its own, with the faint pool of blue on its table; the window draws its card instead)
+    private let hasBackground: Bool
 
     /// `timedBacklight`: the keys' backlight comes from the time the scene is drawn at (see `timedBacklight`).
     init(background: Any? = nil, detail: Double = 1, timedBacklight: Bool = false) {
-        (self.detail, self.timedBacklight) = (detail, timedBacklight)
+        (self.detail, self.timedBacklight, hasBackground) = (detail, timedBacklight, background != nil)
         screen = SCNMaterial()
         build()
         lightKeys()
@@ -215,7 +217,7 @@ final class MacBookModel {
         let edge = fine ? alu : MacBookModel.pbr(0.106, 0.111, 0.13, metal: 0.75, rough: 0.5)
         let aluInner = MacBookModel.pbr(0.13, 0.132, 0.138, metal: 0.6, rough: 0.42)
         let black = MacBookModel.pbr(0.012, 0.012, 0.014, metal: 0, rough: 0.85)
-        keySide.emission.contents = MacBookModel.skirtGlow()        // (the backlight at each key's foot)
+        keySide.emission.contents = tex(MacBookModel.skirtGlow(), mipmapped: false)        // (the backlight at each key's foot)
         if timedBacklight {
             let read = "float t = scn_frame.time; _surface.emission.rgb *= clamp(t >= 2.0 ? t - \(MacBookModel.clock) : t, 0.0, 1.0);"
             for (m, k) in [(keyTop, 0.56), (wellFloor, 0.2), (keySide, 0.12)] { m.emission.intensity = CGFloat(k); m.shaderModifiers = [.surface: read] }
@@ -252,7 +254,7 @@ final class MacBookModel {
         base.addChildNode(node(kb.tops, keyTop))
         // Touch ID: a glossy black button in a satin ring, unlit
         let touchTop = MacBookModel.pbr(1, 1, 1, metal: 1.0, rough: 0.45)        // (black glass in a thin metal ring, no backlight)
-        touchTop.diffuse.contents = MacBookModel.touchRing()
+        touchTop.diffuse.contents = tex(MacBookModel.touchRing(), mipmapped: false)
         base.addChildNode(node(kb.touchSides, keySide))
         base.addChildNode(node(kb.touchTop, touchTop))
         // the trackpad: glass, a hair below the deck in its opening
@@ -274,7 +276,7 @@ final class MacBookModel {
         port.writesToDepthBuffer = false
         for (mesh, img) in MacBookModel.ports() {
             let m = port.copy() as! SCNMaterial
-            let t = img
+            let t = tex(img, bilinear: true)              // (one picture for both: the transparency is its alpha, never sRGB-coded)
             m.diffuse.contents = t
             m.transparent.contents = t
             m.transparencyMode = .aOne
@@ -303,7 +305,7 @@ final class MacBookModel {
         // (unlit, like the screen and its notch: the glass's shine comes from the sheen over all three)
         let glass = SCNMaterial()
         glass.lightingModel = .constant
-        glass.diffuse.contents = MacBookModel.glassShade()
+        glass.diffuse.contents = tex(MacBookModel.glassShade(), mipmapped: false)
         let glassRing = lidOutline.inset(Dim.rim)
         body.addChildNode(node(MacBookModel.fan(glassRing, z: 0, uv: true), glass))
         // the screen: the live picture, cut to its shape (rounded top corners, the notch) by a mask
@@ -339,19 +341,19 @@ final class MacBookModel {
         body.addChildNode(sheenNode)
 
         underLid.lightingModel = .constant
-        underLid.diffuse.contents = MacBookModel.underLidShade()
+        underLid.diffuse.contents = tex(MacBookModel.underLidShade(), mipmapped: false)
         underLid.transparent.contents = underLid.diffuse.contents
         underLid.transparencyMode = .aOne
         underLid.blendMode = .alpha
         underLid.writesToDepthBuffer = false
         underLidNode.geometry = MacBookModel.quad([SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.front - 2), SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.front - 2),
-                                                   SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.back + 2), SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.back + 2)], n: SIMD3(0, 1, 0), uv: true).geometry(underLid)
+                                                   SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.back + 2), SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.back + 2)], n: SIMD3(0, 1, 0), uv: true).geometry(underLid, device: buffers)
         underLidNode.renderingOrder = 6
         stand.addChildNode(underLidNode)
         // a dark line where the lid meets the deck at the back
         let hingeShade = SCNMaterial()
         hingeShade.lightingModel = .constant
-        hingeShade.diffuse.contents = MacBookModel.hingeShade()
+        hingeShade.diffuse.contents = tex(MacBookModel.hingeShade(), mipmapped: false)
         hingeShade.transparent.contents = hingeShade.diffuse.contents
         hingeShade.transparencyMode = .aOne
         hingeShade.blendMode = .alpha
@@ -396,11 +398,16 @@ final class MacBookModel {
         boxLight.simdLook(at: SIMD3<Float>(0, 0, 0), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
         root.addChildNode(boxLight)
 
-        let floor = SCNPlane(width: 3000, height: 3000)
         let fm = SCNMaterial(); fm.lightingModel = .shadowOnly
-        floor.materials = [fm]
-        let fn = SCNNode(geometry: floor)
-        fn.eulerAngles.x = -.pi / 2
+        let fn: SCNNode
+        if buffers != nil {
+            fn = node(MacBookModel.quad([SIMD3(-1500, 0, 1500), SIMD3(1500, 0, 1500), SIMD3(1500, 0, -1500), SIMD3(-1500, 0, -1500)], n: SIMD3(0, 1, 0), uv: true), fm)
+        } else {
+            let floor = SCNPlane(width: 3000, height: 3000)
+            floor.materials = [fm]
+            fn = SCNNode(geometry: floor)
+            fn.eulerAngles.x = -.pi / 2
+        }
         stand.addChildNode(fn)
         // a soft dark contact shadow under the base
         let ao = SCNMaterial()
@@ -415,7 +422,7 @@ final class MacBookModel {
         stand.addChildNode(aoNode)
         let glow = SCNMaterial()
         glow.lightingModel = .constant
-        glow.diffuse.contents = MacBookModel.floorPool()
+        glow.diffuse.contents = hasBackground ? MacBookModel.floorPool() : nil
         glow.writesToDepthBuffer = false
         glow.blendMode = .alpha
         glow.transparent.contents = glow.diffuse.contents
@@ -425,17 +432,21 @@ final class MacBookModel {
         stand.addChildNode(floorGlow)
     }
 
-    private func node(_ m: Mesh, _ mat: SCNMaterial) -> SCNNode { SCNNode(geometry: m.geometry(mat)) }
+    private func node(_ m: Mesh, _ mat: SCNMaterial) -> SCNNode { SCNNode(geometry: m.geometry(mat, device: buffers)) }
+    /// The window's geometry is drawn from Metal buffers of its own (see Mesh.geometry); the offline pictures' as before.
+    private lazy var buffers: MTLDevice? = detail < 1 ? MTLCreateSystemDefaultDevice() : nil
 
     /// A picture for a material. As it is for the offline pictures (detail 1: as the owner approved them); for the window,
     /// a texture of its own made here with its mipmap levels drawn on the CPU, so the process keeps no second copy of
     /// the picture (SceneKit keeps a picture's pixels besides its texture: 20 MB for each of the larger ones) and no
     /// blit encoder is ever made (the first one costs a process about 60 MB of driver memory).
-    private func tex(_ img: CGImage, srgb: Bool = true) -> Any {
+    /// `mipmapped: false` for the pictures SceneKit drew without (no mipmap filter); `bilinear` for those it made
+    /// mipmaps for itself, made as the GPU makes them (see below), so they look as they did.
+    private func tex(_ img: CGImage, srgb: Bool = true, mipmapped: Bool = true, bilinear: Bool = false) -> Any {
         guard detail < 1, let dev = MTLCreateSystemDefaultDevice() else { return img }
         let w = img.width, h = img.height
-        let levels = Int(log2(Double(max(w, h)))) + 1
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: srgb ? .rgba8Unorm_srgb : .rgba8Unorm, width: w, height: h, mipmapped: true)
+        let levels = mipmapped ? Int(log2(Double(max(w, h)))) + 1 : 1
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: srgb ? .rgba8Unorm_srgb : .rgba8Unorm, width: w, height: h, mipmapped: mipmapped)
         d.usage = .shaderRead
         d.storageMode = .shared
         guard let t = dev.makeTexture(descriptor: d),
@@ -455,6 +466,23 @@ final class MacBookModel {
         for k in 1..<levels {
             let lw = max(1, cw / 2), lh = max(1, ch / 2)
             var next = [UInt8](repeating: 0, count: lw * lh * 4)
+            if bilinear {
+                // (one bilinear sample of the level above at each texel's centre, as the GPU's generateMipmaps does: for an
+                // odd size it weighs in the texels a box of 2 x 2 would skip)
+                func axis(_ i: Int, _ n: Int, _ m: Int) -> (Int, Int, Float) {
+                    let u = (Float(i) + 0.5) * Float(n) / Float(m) - 0.5, i0 = max(0, Int(u.rounded(.down)))
+                    return (min(n - 1, i0), min(n - 1, i0 + 1), max(0, min(1, u - Float(i0))))
+                }
+                for y in 0..<lh { let (y0, y1, fy) = axis(y, ch, lh); for x in 0..<lw { let (x0, x1, fx) = axis(x, cw, lw); for q in 0..<4 {
+                    let a = cur[(y0 * cw + x0) * 4 + q], b = cur[(y0 * cw + x1) * 4 + q], c = cur[(y1 * cw + x0) * 4 + q], d = cur[(y1 * cw + x1) * 4 + q]
+                    let wa = (1 - fx) * (1 - fy), wb = fx * (1 - fy), wc = (1 - fx) * fy, wd = fx * fy
+                    if q == 3 { next[(y * lw + x) * 4 + q] = UInt8(max(0, min(255, (Float(a) * wa + Float(b) * wb + Float(c) * wc + Float(d) * wd).rounded()))); continue }
+                    next[(y * lw + x) * 4 + q] = encode(toLinear[Int(a)] * wa + toLinear[Int(b)] * wb + toLinear[Int(c)] * wc + toLinear[Int(d)] * wd)
+                } } }
+                t.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: k, withBytes: next, bytesPerRow: lw * 4)
+                (cur, cw, ch) = (next, lw, lh)
+                continue
+            }
             for y in 0..<lh { for x in 0..<lw { for q in 0..<4 {
                 let x0 = min(cw - 1, 2 * x), x1 = min(cw - 1, 2 * x + 1), y0 = min(ch - 1, 2 * y), y1 = min(ch - 1, 2 * y + 1)
                 let a = cur[(y0 * cw + x0) * 4 + q], b = cur[(y0 * cw + x1) * 4 + q], c = cur[(y1 * cw + x0) * 4 + q], d = cur[(y1 * cw + x1) * 4 + q]
@@ -1340,7 +1368,25 @@ struct Mesh {
         for k in o.i { i.append(k + base) }
     }
 
-    func geometry(_ mat: SCNMaterial) -> SCNGeometry {
+    /// With `device`, its vertices and indices are Metal buffers of its own, which SceneKit draws from as they are: no
+    /// copy of them kept in memory besides (SceneKit keeps the data it's given, and a copy of its own for the GPU).
+    func geometry(_ mat: SCNMaterial, device: MTLDevice? = nil) -> SCNGeometry {
+        if let dev = device, !i.isEmpty {
+            // position, normal, texture coordinate: 32 bytes a vertex; 16-bit indices where they fit
+            var v = [Float](); v.reserveCapacity(p.count * 8)
+            for k in p.indices { v.append(contentsOf: [p[k].x, p[k].y, p[k].z, n[k].x, n[k].y, n[k].z, t[k].x, t[k].y]) }
+            let short = p.count <= Int(UInt16.max)
+            let ib = short ? i.map { UInt16($0) }.withUnsafeBytes { dev.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
+                           : i.withUnsafeBytes { dev.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
+            if let ib, let vb = v.withUnsafeBytes({ dev.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }) {
+                let g = SCNGeometry(sources: [SCNGeometrySource(buffer: vb, vertexFormat: .float3, semantic: .vertex, vertexCount: p.count, dataOffset: 0, dataStride: 32),
+                                              SCNGeometrySource(buffer: vb, vertexFormat: .float3, semantic: .normal, vertexCount: p.count, dataOffset: 12, dataStride: 32),
+                                              SCNGeometrySource(buffer: vb, vertexFormat: .float2, semantic: .texcoord, vertexCount: p.count, dataOffset: 24, dataStride: 32)],
+                                    elements: [SCNGeometryElement(buffer: ib, primitiveType: .triangles, primitiveCount: i.count / 3, bytesPerIndex: short ? 2 : 4)])
+                g.materials = [mat]
+                return g
+            }
+        }
         let pd = p.withUnsafeBufferPointer { Data(buffer: $0) }, nd = n.withUnsafeBufferPointer { Data(buffer: $0) }, td = t.withUnsafeBufferPointer { Data(buffer: $0) }
         let s3 = MemoryLayout<SIMD3<Float>>.stride, s2 = MemoryLayout<SIMD2<Float>>.stride
         let ps = SCNGeometrySource(data: pd, semantic: .vertex, vectorCount: p.count, usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: s3)
