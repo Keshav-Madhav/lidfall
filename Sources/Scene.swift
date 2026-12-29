@@ -41,6 +41,7 @@ final class Scene {
     /// Drawn at twice `size` and halved (a 1x display).
     private let twice: Bool
     private var msaa: MTLTexture?, depth: MTLTexture?, big: MTLTexture?
+    private var clockStarted = false
 
     /// The camera for a picture this size (pixels), the MacBook as large as the margins allow with its lid anywhere up to
     /// `reach`.
@@ -79,7 +80,7 @@ final class Scene {
         let drawn = self.twice ? CGSize(width: size.width * 2, height: size.height * 2) : size
         view = given.map { MacBookModel.View(eye: $0.eye, target: $0.target, fov: $0.fov, size: drawn) } ?? Scene.view(drawn, margins, reach: reach)
         (home, self.margins, self.reach) = (view, margins, reach)
-        model = MacBookModel(background: background, detail: detail)
+        model = MacBookModel(background: background, detail: detail, timedBacklight: true)
         model.floorGlow.isHidden = background == nil                 // (the window's card is the table)
         model.place(view)
         scn = SCNRenderer(device: device, options: nil)
@@ -163,7 +164,10 @@ final class Scene {
         rp.depthAttachment.texture = depth
         rp.depthAttachment.loadAction = .clear
         rp.depthAttachment.storeAction = .dontCare
-        scn.render(atTime: 0, viewport: CGRect(x: 0, y: 0, width: w, height: h), commandBuffer: b, passDescriptor: rp)
+        // (the keys' backlight is the time it's drawn at, counted from the first frame: see MacBookModel.timedBacklight)
+        let viewport = CGRect(x: 0, y: 0, width: w, height: h)
+        if !clockStarted { scn.render(atTime: MacBookModel.clock, viewport: viewport, commandBuffer: b, passDescriptor: rp); clockStarted = true }
+        scn.render(atTime: MacBookModel.clock + model.backlightLevel, viewport: viewport, commandBuffer: b, passDescriptor: rp)
         if twice, let big { pass(halveSRGB, into: target, b) { $0.setFragmentTexture(big, index: 0) } }
     }
 

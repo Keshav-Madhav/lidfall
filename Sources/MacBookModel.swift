@@ -63,8 +63,21 @@ final class MacBookModel {
     private let keySide = MacBookModel.pbr(0.015, 0.015, 0.017, metal: 0.6, rough: 0.7)
     /// A faint pool of the site's blue on the table round the MacBook (hide it on a plain background).
     let floorGlow = SCNNode()
+    /// The backlight as the lid has it now: `backlight`, dimmed to nothing as the lid comes down.
+    var backlightLevel: Double { backlight * min(1, max(0, (angle - 6) / 16)) }       // (off as the lid comes down, as a real one goes dark)
+    /// With `timedBacklight`, the keys' backlight reaches their shader as the time the scene is drawn at (Scene draws it at
+    /// `MacBookModel.clock + backlightLevel`), not as their materials' emission intensity: SceneKit uploads a changed
+    /// material with a blit encoder, each frame it changes, and a process that blits keeps about 60 MB more of the GPU
+    /// driver's memory for as long as it does, measured (the window's demo dims the keys at the bottom of every fold, so
+    /// it kept them for good). The same light either way: the pictures match value for value (`--check scenediff`).
+    let timedBacklight: Bool
+    /// The time Scene draws its first frame at. SceneKit gives shaders the time since the first frame drawn at a time other
+    /// than zero (`scn_frame.time`); the keys' shader takes a time counted from zero (`clock` or more) as well, in case
+    /// that ever changes.
+    static let clock = 4.0
     private func lightKeys() {
-        let b = backlight * min(1, max(0, (angle - 6) / 16))       // (off as the lid comes down, as a real one goes dark)
+        guard !timedBacklight else { return }
+        let b = backlightLevel
         keyTop.emission.intensity = CGFloat(0.56 * b)
         wellFloor.emission.intensity = CGFloat(0.2 * b)
         keySide.emission.intensity = CGFloat(0.12 * b)
@@ -75,8 +88,9 @@ final class MacBookModel {
     /// mipmap levels anyway); its process stays small and the scene is made faster.
     let detail: Double
 
-    init(background: Any? = nil, detail: Double = 1) {
-        self.detail = detail
+    /// `timedBacklight`: the keys' backlight comes from the time the scene is drawn at (see `timedBacklight`).
+    init(background: Any? = nil, detail: Double = 1, timedBacklight: Bool = false) {
+        (self.detail, self.timedBacklight) = (detail, timedBacklight)
         screen = SCNMaterial()
         build()
         lightKeys()
@@ -91,10 +105,13 @@ final class MacBookModel {
 
     /// The shade under a closing lid, on the deck, keys and trackpad (the room's light doesn't know the lid is there).
     private let underLid = SCNMaterial()
+    /// (it fades in with its node's opacity: a material's transparency changed each frame is a blit each frame, as the
+    /// backlight's intensity was, see `timedBacklight`)
+    private let underLidNode = SCNNode()
 
     private func pose() {
         lid.eulerAngles = SCNVector3(CGFloat((90 - angle) * .pi / 180), 0, 0)
-        underLid.transparency = CGFloat(0.62 * min(1, max(0, (55 - angle) / 47)))
+        underLidNode.opacity = CGFloat(0.62 * min(1, max(0, (55 - angle) / 47)))
     }
 
     // MARK: camera
@@ -199,6 +216,10 @@ final class MacBookModel {
         let aluInner = MacBookModel.pbr(0.13, 0.132, 0.138, metal: 0.6, rough: 0.42)
         let black = MacBookModel.pbr(0.012, 0.012, 0.014, metal: 0, rough: 0.85)
         keySide.emission.contents = MacBookModel.skirtGlow()        // (the backlight at each key's foot)
+        if timedBacklight {
+            let read = "float t = scn_frame.time; _surface.emission.rgb *= clamp(t >= 2.0 ? t - \(MacBookModel.clock) : t, 0.0, 1.0);"
+            for (m, k) in [(keyTop, 0.56), (wellFloor, 0.2), (keySide, 0.12)] { m.emission.intensity = CGFloat(k); m.shaderModifiers = [.surface: read] }
+        }
         keyTop.diffuse.contents = tex(MacBookModel.pot(MacBookModel.legends(glow: false, s: 14 * detail)))
         keyTop.emission.contents = tex(MacBookModel.pot(MacBookModel.legends(glow: true, s: 14 * detail)), srgb: false)
         MacBookModel.crisp(keyTop.diffuse); MacBookModel.crisp(keyTop.emission)
@@ -323,10 +344,10 @@ final class MacBookModel {
         underLid.transparencyMode = .aOne
         underLid.blendMode = .alpha
         underLid.writesToDepthBuffer = false
-        let ul = node(MacBookModel.quad([SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.front - 2), SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.front - 2),
-                                         SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.back + 2), SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.back + 2)], n: SIMD3(0, 1, 0), uv: true), underLid)
-        ul.renderingOrder = 6
-        stand.addChildNode(ul)
+        underLidNode.geometry = MacBookModel.quad([SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.front - 2), SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.front - 2),
+                                                   SIMD3(Dim.width / 2 - 2, Dim.deckY + 0.06, Dim.back + 2), SIMD3(-Dim.width / 2 + 2, Dim.deckY + 0.06, Dim.back + 2)], n: SIMD3(0, 1, 0), uv: true).geometry(underLid)
+        underLidNode.renderingOrder = 6
+        stand.addChildNode(underLidNode)
         // a dark line where the lid meets the deck at the back
         let hingeShade = SCNMaterial()
         hingeShade.lightingModel = .constant

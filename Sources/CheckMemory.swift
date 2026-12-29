@@ -13,8 +13,9 @@ extension Check {
 
     /// `panelmem [1]`: the memory of the window's MacBook preview, driven as the window drives it (its driver ticking 60
     /// times a second into a CAMetalLayer of the window's size, off screen; `1` as on a 1x display): made; opening (its
-    /// first 4 s); drawing (the demo, a drag on the lid, turning it round and letting it coast, springing back); still
-    /// under Reduce Motion; and hidden (the window behind others: no ticks at all), then shown again. Each as this
+    /// first 8 s: a first frame's GPU work keeps some memory for a few seconds); drawing (the demo, a drag on the lid,
+    /// turning it round and letting it coast, springing back); still under Reduce Motion; and hidden (the window behind
+    /// others: no ticks at all), then shown again. Each as this
     /// process's footprint. (The GPU driver keeps about 74 MB for any process that has drawn in the last few seconds,
     /// and lets it go some 6 s after its last frame: the still phases last 8 s.)
     static func panelMem(_ args: [String]) throws {
@@ -53,7 +54,7 @@ extension Check {
             note(String(format: "%@: %d frames, up to %.0f MB, %.0f MB at the end", name, drawn - d0, high, end))
             return (high, end, drawn - d0)
         }
-        let opening = run("opening: the demo's first 4 s", 4)
+        let opening = run("opening: the demo's first 8 s", 8)
         let demo = run("the demo (6 s)", 6)
         var dragFrom: Double?
         let drag = run("dragging the lid down and up (4 s)", 4) { x in
