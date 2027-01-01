@@ -2,7 +2,9 @@
 
 <p align="center">Your desktop follows the lid as it closes.</p>
 
-<p align="center"><img src="docs/lidfall.webp" width="760" alt="A MacBook closing its lid three times: its desktop drains away like water, shrinks into a pale glowing ghost, then tips back like a card"></p>
+https://github.com/user-attachments/assets/c10022a3-bc90-4cfc-a985-59c5d7c27670
+
+<p align="center"><sub>Music: "Clocks" by Coldplay.</sub></p>
 
 <p align="center">Free and open source · macOS 14+ · Apple silicon MacBooks with a lid sensor (see <a href="#get-it">Get it</a>)<br><a href="https://lidfall.keshav-madhav.com">lidfall.keshav-madhav.com</a></p>
 

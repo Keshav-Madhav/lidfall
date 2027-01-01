@@ -117,7 +117,7 @@ em { font-style: italic; color: var(--horizon); }
 
 /* ---- sections ---- */
 section.wrap { padding-block: clamp(56px, 9vw, 110px) 0; }
-.intro h2, .effects h2, .rest h2, .privacy h2, .tidewall h2 { font: 400 clamp(34px, 4.4vw, 54px)/1.1 var(--serif); }
+.intro h2, .film h2, .effects h2, .rest h2, .privacy h2, .tidewall h2 { font: 400 clamp(34px, 4.4vw, 54px)/1.1 var(--serif); }
 .intro p, .privacy p, .privacy > p { margin-top: 18px; max-width: 66ch; color: var(--muted); font-size: 18px; }
 /* seven tiles of one size: four, then three centred under them; two across on a phone, the last centred */
 .grid { list-style: none; padding: 0; margin: 34px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; }
@@ -178,3 +178,10 @@ section.wrap { padding-block: clamp(56px, 9vw, 110px) 0; }
 .get .split2 { grid-template-columns: 1.05fr 1fr; }
 .get .window { margin-top: 18px; }
 @media (max-width: 900px) { .split2, .get .split2 { grid-template-columns: 1fr; gap: 24px; } }
+
+/* the film, under the hero */
+.film { padding-block: 72px 24px; }
+.film h2 { margin-bottom: 20px; }
+.film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 18px; background: #05070f;
+  box-shadow: 0 24px 60px rgb(0 0 0 / .45); }
+.film .note { margin-top: 12px; }
